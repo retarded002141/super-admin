@@ -580,3 +580,79 @@ export function downloadBlob(blob, filename) {
   window.URL.revokeObjectURL(url);
   document.body.removeChild(a);
 }
+
+// Check if a subject grade represents a failed prerequisite or failing mark.
+export function isGradeFailed(gradeObj) {
+  if (!gradeObj) return false;
+  if (gradeObj.isFailed === true) return true;
+
+  const status = String(gradeObj.status || "").trim().toUpperCase();
+  if (["FAILED", "FAIL", "DRP", "DROPPED"].includes(status)) return true;
+
+  const num = typeof gradeObj.numericGrade === "number"
+    ? gradeObj.numericGrade
+    : parseFloat(gradeObj.grade);
+
+  if (!isNaN(num) && (num === 5.0 || num > 3.0)) {
+    return true;
+  }
+  return false;
+}
+
+// Format grade for display in curriculum mapping table (e.g. 1.25, 1.50, 5.00, or "--")
+export function formatGradeDisplay(gradeObj) {
+  if (!gradeObj) return "--";
+  if (gradeObj.grade === "Credited" || String(gradeObj.status || "").toUpperCase() === "CREDITED") {
+    return "Credited";
+  }
+  const num = typeof gradeObj.numericGrade === "number"
+    ? gradeObj.numericGrade
+    : parseFloat(gradeObj.grade);
+  if (!isNaN(num) && num > 0) {
+    return num.toFixed(2);
+  }
+  if (gradeObj.grade !== undefined && gradeObj.grade !== null && String(gradeObj.grade).trim() !== "") {
+    return String(gradeObj.grade);
+  }
+  return "--";
+}
+
+// Compute GWA for a list of subjects in a semester.
+// Returns formatted string like "1.25", or "--" if no valid grades exist.
+export function calculateSemesterGwa(subjects, gradesMap = {}) {
+  if (!Array.isArray(subjects) || subjects.length === 0) return "--";
+
+  let totalWeightedScore = 0;
+  let totalUnits = 0;
+  let unweightedSum = 0;
+  let validCount = 0;
+
+  subjects.forEach((subject) => {
+    const code = String(subject?.subject_code || subject?.code || "").trim().toUpperCase();
+    const gradeObj = gradesMap[code];
+    if (!gradeObj) return;
+
+    const num = typeof gradeObj.numericGrade === "number"
+      ? gradeObj.numericGrade
+      : parseFloat(gradeObj.grade);
+
+    if (!isNaN(num) && num > 0) {
+      const units = parseFloat(subject?.units ?? subject?.credit_units ?? 0);
+      if (units > 0) {
+        totalWeightedScore += num * units;
+        totalUnits += units;
+      }
+      unweightedSum += num;
+      validCount += 1;
+    }
+  });
+
+  if (totalUnits > 0) {
+    return (totalWeightedScore / totalUnits).toFixed(2);
+  }
+  if (validCount > 0) {
+    return (unweightedSum / validCount).toFixed(2);
+  }
+  return "--";
+}
+

@@ -288,6 +288,145 @@ def assign_number(student_id: str, request: Request, body: dict = Body(...)):
     return respond(updated)
 
 
+def find_student_and_identifiers(store, student_id: str):
+    student = store['students'].find_one(id_filter(student_id))
+    if not student:
+        student = store['students'].find_one({
+            '$or': [
+                {'studentNumber': student_id},
+                {'student_id': student_id},
+                {'applicantId': student_id},
+                {'applicantID': student_id},
+            ]
+        })
+    if not student:
+        student = store['applicants'].find_one(id_filter(student_id))
+    if not student:
+        student = store['applicants'].find_one({
+            '$or': [
+                {'applicantId': student_id},
+                {'applicantID': student_id},
+            ]
+        })
+
+    identifiers = set()
+    if student_id:
+        clean_sid = str(student_id).strip()
+        identifiers.add(clean_sid)
+        if clean_sid.startswith('A-'):
+            identifiers.add(clean_sid[2:])
+        else:
+            identifiers.add(f'A-{clean_sid}')
+
+    if student:
+        for key in ['studentNumber', 'student_id', 'applicantId', 'applicantID', 'applicant_id']:
+            val = str(student.get(key) or '').strip()
+            if val:
+                identifiers.add(val)
+                if val.startswith('A-'):
+                    identifiers.add(val[2:])
+                else:
+                    identifiers.add(f'A-{val}')
+
+    return student, list(identifiers)
+
+
+@router.get('/{student_id}/grades')
+def student_grades(student_id: str, request: Request):
+    store = request.app.state.store
+    student, id_variants = find_student_and_identifiers(store, student_id)
+
+    grade_records = []
+    if id_variants:
+        query = {
+            '$or': [
+                {'studentNumber': {'$in': id_variants}},
+                {'student_id': {'$in': id_variants}},
+                {'applicantId': {'$in': id_variants}},
+                {'applicantID': {'$in': id_variants}},
+            ]
+        }
+        grade_records = list(store['grades'].find(query))
+
+    flat_grades = {}
+
+    def process_grade_entry(subject_code, final_grade, status_str='', semester_val=None, school_year=None, units=None):
+        if not subject_code:
+            return
+        code = str(subject_code).strip().upper()
+        numeric_grade = None
+        is_credited = False
+        is_failed = False
+
+        status_clean = str(status_str or '').strip().upper()
+        raw_grade_str = str(final_grade or '').strip()
+
+        if isinstance(final_grade, (int, float)):
+            numeric_grade = float(final_grade)
+        elif raw_grade_str.replace('.', '', 1).isdigit():
+            numeric_grade = float(raw_grade_str)
+        elif raw_grade_str.lower() == 'credited':
+            is_credited = True
+
+        if status_clean in ['CREDITED', 'PASSED', 'PASS']:
+            if numeric_grade is None and not is_credited:
+                numeric_grade = 1.0
+        elif status_clean in ['FAILED', 'FAIL', 'DRP', 'DROPPED', '5.0', '5.00', '5']:
+            is_failed = True
+            if numeric_grade is None:
+                numeric_grade = 5.0
+
+        if numeric_grade is not None:
+            if numeric_grade > 3.0:
+                is_failed = True
+
+        flat_grades[code] = {
+            'subjectCode': code,
+            'grade': numeric_grade if numeric_grade is not None else ('Credited' if is_credited else raw_grade_str),
+            'numericGrade': numeric_grade,
+            'status': 'FAILED' if is_failed else ('CREDITED' if is_credited else (status_clean or 'PASSED')),
+            'isFailed': is_failed,
+            'isPassed': not is_failed and ((numeric_grade is not None and numeric_grade <= 3.0) or is_credited),
+            'semester': semester_val,
+            'schoolYear': school_year,
+            'units': units,
+        }
+
+    for record in grade_records:
+        if isinstance(record.get('academicRecords'), list):
+            for term in record['academicRecords']:
+                for g in term.get('grades', []):
+                    code = g.get('subjectCode') or g.get('code')
+                    grade_val = g.get('finalGrade') or g.get('grade')
+                    status_val = g.get('status') or g.get('remarks')
+                    process_grade_entry(code, grade_val, status_val, term.get('semester'), term.get('schoolYear'), g.get('units'))
+
+        if record.get('section_id') or record.get('section') or record.get('subjectCode') or record.get('subject_code'):
+            parts = str(record.get('section_id') or '').split('-')
+            code = record.get('subjectCode') or record.get('subject_code') or (parts[-1] if parts else '')
+            computed = record.get('computedGrades') or {}
+            equiv = computed.get('equivalent') or record.get('grade')
+            stat = record.get('status') or record.get('remarks')
+            process_grade_entry(code, equiv, stat, record.get('semester'), record.get('academic_year') or record.get('schoolYear'))
+
+    if student:
+        if isinstance(student.get('grades'), list):
+            for g in student['grades']:
+                code = g.get('subjectCode') or g.get('code') or g.get('subject_code')
+                process_grade_entry(code, g.get('finalGrade') or g.get('grade'), g.get('status') or g.get('remarks'), units=g.get('units'))
+        if isinstance(student.get('academicRecords'), list):
+            for term in student['academicRecords']:
+                for g in term.get('grades', []):
+                    code = g.get('subjectCode') or g.get('code')
+                    process_grade_entry(code, g.get('finalGrade') or g.get('grade'), g.get('status') or g.get('remarks'), term.get('semester'), term.get('schoolYear'), g.get('units'))
+
+    return respond({
+        'studentId': str(student['_id']) if student else student_id,
+        'grades': list(flat_grades.values()),
+        'gradesByCode': flat_grades,
+    })
+
+
 @router.get('/{student_id}')
 def by_id(student_id: str, request: Request):
     result = request.app.state.store['students'].find_one(id_filter(student_id))

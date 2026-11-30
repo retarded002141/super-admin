@@ -172,9 +172,6 @@ def front_page(form, student, rows, cfg):
     """Draw the upper COR section, from the page header through payment details."""
     f = form
     # Header: enrollment status, school identity, document title, and copy type.    
-    f.rect(22, 20, 134, 34)
-    f.label('OFFICIALLY ENROLLED', 22, 26, 134, size=8, bold=True, align='center')
-    f.label('The Registrar', 22, 40, 134, size=7, align='center')
     f.label(cfg['school']['name'], 160, 20, 280, size=9.5, bold=True, align='center')
     f.label(cfg['school']['address'], 160, 34, 280, size=7, align='center')
     f.label(cfg['school']['title'], 160, 45, 280, size=8.5, bold=True, align='center')
@@ -184,8 +181,8 @@ def front_page(form, student, rows, cfg):
     # Academic row: each value is printed over its own underline, matching
     # the segmented layout of the supplied student-data reference.
     school_year = text(student.get('schoolYear')).replace('/', '-').split('-')
-    start_year = school_year[0] if school_year else ''
-    end_year = school_year[1] if len(school_year) > 1 else ''
+    start_year = school_year[0].split()[0] if school_year else ''
+    end_year = school_year[1].split()[0] if len(school_year) > 1 else ''
     if len(start_year) == 4:
         start_year = start_year[2:]
     if len(end_year) == 4:
@@ -197,7 +194,7 @@ def front_page(form, student, rows, cfg):
     f.label(', A.Y. 20', 146, 65, 32, size=7.3)
     f.label(start_year, 178, 65, 19, size=7.3, bold=True, align='center')
     f.line(175, 77, 199, 77)
-    f.label('-', 201, 65, 21, size=7.3)
+    f.label('- 20', 201, 65, 21, size=7.3)
     f.label(end_year, 224, 65, 19, size=7.3, bold=True, align='center')
     f.line(221, 77, 245, 77)
     f.label('Course', 248, 65, 35, size=7.3)
@@ -214,9 +211,9 @@ def front_page(form, student, rows, cfg):
     f.line(524, 77, 590, 77)
     # Academic details row directly below the header.
     names = [
-        (text(student.get('firstName'))+' '+text(student.get('suffix'))).strip().upper(),
+        (text(student.get('lastName'))+' '+text(student.get('suffix'))).strip().upper(),
+        text(student.get('firstName')).upper(),
         text(student.get('middleName')).upper(),
-        text(student.get('lastName')).upper(),
     ]
     for x, w, value, label in zip([48, 145, 252], [95, 105, 120], names, ['NAME(PRINT) Surname', 'First Name', 'Middle Name']):
         f.label(value, x, 83, w, size=8, bold=True)

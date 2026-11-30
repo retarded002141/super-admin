@@ -9,6 +9,11 @@ import {
   formatScheduleTimeRange,
 } from "../lib/scheduleUtils";
 import { getStudentSectionDisplay, getStudentYearDisplay } from "../utils/studentDisplay";
+import {
+  isGradeFailed,
+  formatGradeDisplay,
+  calculateSemesterGwa,
+} from "../lib/curriculumUtils";
 import Pagination from "./ui/Pagination";
 
 const FIELD_LABELS = {
@@ -394,6 +399,8 @@ function StudentsTable({
   const [hoveredConnectionId, setHoveredConnectionId] = useState(null);
   const [hoveredSubjectCode, setHoveredSubjectCode] = useState(null);
   const [selectedConnectionCode, setSelectedConnectionCode] = useState(null);
+  const [studentGrades, setStudentGrades] = useState({});
+  const [gradesLoading, setGradesLoading] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(initialPageSize);
 
@@ -458,6 +465,24 @@ function StudentsTable({
     return 0;
   };
 
+  const fetchStudentGrades = async (student) => {
+    if (!student) return {};
+    const id = student._id || student.id || student.studentNumber || student.applicantId || student.applicantID;
+    if (!id) return {};
+    try {
+      setGradesLoading(true);
+      const res = await api.get(`/students/${id}/grades`);
+      const map = res?.data?.gradesByCode || {};
+      setStudentGrades(map);
+      return map;
+    } catch (e) {
+      console.warn("Could not load student grades:", e);
+      return {};
+    } finally {
+      setGradesLoading(false);
+    }
+  };
+
   const handleOpenStudentSubjects = async (student, view) => {
     setSelectedStudent(student);
     setSelectedSubjectView(view);
@@ -466,6 +491,10 @@ function StudentsTable({
     setCurriculumMapping(null);
     setSubjectError("");
     setSubjectLoading(true);
+
+    if (view === "curriculum") {
+      fetchStudentGrades(student);
+    }
 
     try {
       if (view === "schedule") {
@@ -631,6 +660,7 @@ function StudentsTable({
     setHoveredSubjectCode(null);
     setSelectedConnectionCode(null);
     setSubjectError("");
+    setStudentGrades({});
   };
 
   useLayoutEffect(() => {
@@ -667,14 +697,17 @@ function StudentsTable({
 
             const sourceRect = sourceAnchor.element.getBoundingClientRect();
             const targetRect = targetAnchor.element.getBoundingClientRect();
-            const startX = sourceRect.right - containerRect.left + 6;
+            const startX = sourceRect.right - containerRect.left + 5;
             const startY = sourceRect.top + sourceRect.height / 2 - containerRect.top;
-            const endX = targetRect.left - containerRect.left - 6;
+            const endX = targetRect.left - containerRect.left - 5;
             const endY = targetRect.top + targetRect.height / 2 - containerRect.top;
-            const gap = Math.max(18, Math.abs(endX - startX) * 0.35);
+            const gap = Math.max(16, Math.abs(endX - startX) * 0.35);
             const direction = endX >= startX ? 1 : -1;
             const firstBendX = startX + gap * direction;
             const secondBendX = endX - gap * direction;
+
+            const prereqGrade = studentGrades[prerequisite];
+            const failed = isGradeFailed(prereqGrade);
 
             lines.push({
               id: `${prerequisite}-${subjectCode}`,
@@ -685,6 +718,7 @@ function StudentsTable({
               startY,
               endX,
               endY,
+              isFailed: failed,
               sourceZone: sourceAnchor.zone,
               targetZone: targetAnchor.zone,
             });
@@ -699,7 +733,7 @@ function StudentsTable({
     const resizeObserver = new ResizeObserver(updateMappingLines);
     resizeObserver.observe(mappingContainerRef.current);
     window.addEventListener("resize", updateMappingLines);
-    const scrollContainer = mappingContainerRef.current.closest(".overflow-y-auto");
+    const scrollContainer = mappingContainerRef.current.closest(".overflow-y-auto, .overflow-x-auto");
     scrollContainer?.addEventListener("scroll", updateMappingLines, { passive: true });
 
     return () => {
@@ -707,39 +741,68 @@ function StudentsTable({
       window.removeEventListener("resize", updateMappingLines);
       scrollContainer?.removeEventListener("scroll", updateMappingLines);
     };
-  }, [curriculumMapping, isCurriculumMapping]);
+  }, [curriculumMapping, isCurriculumMapping, studentGrades]);
 
   const isConnectionActive = (line) =>
-    line.id === hoveredConnectionId ||
-    line.targetCode === hoveredSubjectCode ||
-    line.targetCode === selectedConnectionCode;
+    Boolean(selectedConnectionCode) &&
+    (line.targetCode === selectedConnectionCode ||
+      line.sourceCode === selectedConnectionCode);
+
+  const getSubjectConnectionStatus = (code) => {
+    const normalizedCode = String(code ?? "").trim().toUpperCase();
+    const isSelected = normalizedCode === selectedConnectionCode;
+
+    if (!selectedConnectionCode) {
+      return null;
+    }
+
+    const activeLines = curriculumMappingLines.filter(
+      (line) => isConnectionActive(line) && (line.sourceCode === normalizedCode || line.targetCode === normalizedCode)
+    );
+
+    if (activeLines.length === 0 && !isSelected) {
+      return null;
+    }
+
+    const ownGradeFailed = isGradeFailed(studentGrades[normalizedCode]);
+    const hasFailedPrereqLine = activeLines.some((line) => line.isFailed);
+
+    return {
+      isActive: true,
+      isFailed: ownGradeFailed || hasFailedPrereqLine,
+      isSelected,
+    };
+  };
 
   const isSubjectConnectionActive = (code) => {
-    const normalizedCode = String(code ?? "").trim().toUpperCase();
-    const hoveredTarget = normalizedCode === hoveredSubjectCode;
-    const selectedTarget = normalizedCode === selectedConnectionCode;
-    const isPrerequisite = curriculumMappingLines.some((line) =>
-      isConnectionActive(line) && line.sourceCode === normalizedCode
-    );
-    return hoveredTarget || selectedTarget || isPrerequisite;
+    return Boolean(getSubjectConnectionStatus(code)?.isActive);
   };
 
   const hasPrerequisites = (code) => {
     const normalizedCode = String(code ?? "").trim().toUpperCase();
     return curriculumMappingLines.some((line) =>
-      line.targetCode === normalizedCode
+      line.targetCode === normalizedCode || line.sourceCode === normalizedCode
     );
   };
 
   const handleSubjectConnectionClick = (code) => {
     const normalizedCode = String(code ?? "").trim().toUpperCase();
-    if (!hasPrerequisites(normalizedCode)) return;
-    setSelectedConnectionCode((currentCode) => currentCode === normalizedCode ? null : normalizedCode);
+    if (selectedConnectionCode === normalizedCode) {
+      setSelectedConnectionCode(null);
+    } else if (hasPrerequisites(normalizedCode)) {
+      setSelectedConnectionCode(normalizedCode);
+    } else {
+      setSelectedConnectionCode(null);
+    }
   };
 
   const handleCurriculumMappingToggle = async (enabled) => {
     setIsCurriculumMapping(enabled);
     if (!enabled || selectedSubjectView !== "curriculum" || !selectedStudent) return;
+
+    if (Object.keys(studentGrades).length === 0) {
+      fetchStudentGrades(selectedStudent);
+    }
 
     setSubjectLoading(true);
     setSubjectError("");
@@ -982,8 +1045,8 @@ function StudentsTable({
                       }
                     }}
                     aria-label={`View complete data for ${isPendingView
-                        ? student.applicant_name || student.applicantId || student.applicantID || "applicant"
-                        : `${student.firstName ?? ""} ${student.lastName ?? ""}`.trim() || student.studentNumber || "student"
+                      ? student.applicant_name || student.applicantId || student.applicantID || "applicant"
+                      : `${student.firstName ?? ""} ${student.lastName ?? ""}`.trim() || student.studentNumber || "student"
                       }`}
                     className="group cursor-pointer transition-colors hover:bg-emerald-50/70 focus-visible:bg-emerald-50/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-500"
                   >
@@ -1164,8 +1227,8 @@ function StudentsTable({
                           setActiveDetailTab(tab.id);
                         }}
                         className={`flex shrink-0 items-center gap-2 rounded-xl px-3.5 py-1.5 text-xs font-bold transition-all ${activeDetailTab === tab.id
-                            ? "bg-white text-[#111e19] shadow-md"
-                            : "bg-white/10 text-emerald-100 hover:bg-white/20 hover:text-white"
+                          ? "bg-white text-[#111e19] shadow-md"
+                          : "bg-white/10 text-emerald-100 hover:bg-white/20 hover:text-white"
                           }`}
                       >
                         <i className={`${tab.icon} text-xs pointer-events-none`} />
@@ -1441,143 +1504,212 @@ function StudentsTable({
                   </div>
                 ) : (
                   selectedSubjectView === "curriculum" && isCurriculumMapping ? (
-                    <div className="max-w-full overflow-x-auto">
-                      <div ref={mappingContainerRef} className="relative inline-flex min-w-max items-start gap-6">
-                      {curriculumMapping?.map((zone) => (
-                        <section
-                          key={zone.label}
-                          className={`relative z-40 shrink-0 rounded-xl border-2 bg-white/70 p-3  ${zone.borderClass}`}
+                    <div
+                      className="max-w-full overflow-x-auto pb-4"
+                      onClick={(e) => {
+                        if (!e.target.closest("[data-subject-cell]")) {
+                          setSelectedConnectionCode(null);
+                        }
+                      }}
+                    >
+                      <div ref={mappingContainerRef} className="relative inline-flex min-w-max items-start gap-6 py-2 px-1">
+                        {curriculumMapping?.map((zone) => (
+                          <section
+                            key={zone.label}
+                            className={`relative z-40 shrink-0 rounded-2xl border-2 bg-white/70 p-3.5 ${zone.borderClass}`}
+                          >
+                            <p className="px-1 pb-2.5 text-xs font-semibold uppercase tracking-wide text-slate-700">{zone.label}</p>
+                            <div className={`flex max-w-full items-start gap-4 pb-1 ${zone.label === "Current" ? "flex-col" : ""}`}>
+                              {zone.columns.map((column) => {
+                                const gwaValue = calculateSemesterGwa(column.subjects, studentGrades);
+                                return (
+                                  <div
+                                    key={`${zone.label}-${column.year}-${column.semester}`}
+                                    className="w-50 max-w-full shrink-0 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm flex flex-col justify-between"
+                                  >
+                                    {/* Semester Header */}
+                                    <div className="w-full border-b border-slate-200 bg-[#f0f6ff] px-4 py-3 text-center">
+                                      <h4 className="text-sm font-bold text-[#2b50aa] tracking-wide">
+                                        {getCurriculumPeriodLabel(column.year, column.semester)}
+                                      </h4>
+                                    </div>
+
+                                    {/* Subject Rows */}
+                                    <div className="divide-y divide-slate-100 flex-1">
+                                      {column.subjects.length > 0 ? (
+                                        column.subjects.map((subject, index) => {
+                                          const code = String(subject.subject_code || subject.code || "").trim().toUpperCase();
+                                          const prerequisites = getSubjectPrerequisites(subject);
+                                          const gradeObj = studentGrades[code];
+                                          const status = getSubjectConnectionStatus(code);
+                                          const isInteractive = hasPrerequisites(code);
+
+                                          return (
+                                            <div
+                                              key={`${code || "subject"}-${index}`}
+                                              data-subject-cell="true"
+                                              ref={(element) => {
+                                                if (code) mappingSubjectRefs.current[code] = { element, zone: zone.label };
+                                              }}
+                                              className={`relative transition-[background-color,border-color,box-shadow] duration-150 mx-1.5 my-1 rounded-lg border-2 cursor-pointer ${status?.isActive
+                                                  ? status.isFailed
+                                                    ? "border-red-500 bg-red-50/90 shadow-sm ring-1 ring-red-400"
+                                                    : "border-emerald-600 bg-emerald-50/90 shadow-sm ring-1 ring-emerald-400"
+                                                  : "border-transparent hover:bg-slate-50/80 hover:border-slate-200"
+                                                }`}
+                                              onClick={() => {
+                                                handleSubjectConnectionClick(code);
+                                              }}
+                                            >
+                                              <div className="grid grid-cols-[1fr_70px] items-center text-xs">
+                                                {/* Left: Code & Prereqs */}
+                                                <div className="px-3 py-2.5">
+                                                  <p className={`font-mono font-bold tracking-tight text-sm ${status?.isActive
+                                                      ? status.isFailed
+                                                        ? "text-red-950"
+                                                        : "text-emerald-950"
+                                                      : "text-slate-800"
+                                                    }`}>
+                                                    {code || "-"}
+                                                  </p>
+                                                  {prerequisites && (
+                                                    <p className="mt-0.5 text-[0.68rem] font-medium text-slate-400 leading-tight">
+                                                      Pre: {prerequisites}
+                                                    </p>
+                                                  )}
+                                                </div>
+
+                                                {/* Right: Grade */}
+                                                <div className={`px-2 py-2.5 text-center font-mono font-semibold text-sm border-l ${status?.isActive
+                                                    ? status.isFailed
+                                                      ? "border-red-200 text-red-900"
+                                                      : "border-emerald-200 text-emerald-900"
+                                                    : "border-slate-200 text-slate-700"
+                                                  }`}>
+                                                  {formatGradeDisplay(gradeObj)}
+                                                </div>
+                                              </div>
+                                            </div>
+                                          );
+                                        })
+                                      ) : (
+                                        <p className="px-4 py-6 text-center text-xs font-medium text-slate-400">No subjects listed.</p>
+                                      )}
+                                    </div>
+
+                                    {/* GWA Footer */}
+                                    <div className="grid grid-cols-[1fr_70px] items-center border-t border-slate-200 bg-[#f0f6ff] px-4 py-2.5 text-xs font-bold text-[#2b50aa]">
+                                      <span className="tracking-wide text-sm font-bold">GWA</span>
+                                      <span className="text-center font-mono text-sm font-bold">
+                                        {gwaValue}
+                                      </span>
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </section>
+                        ))}
+                        <svg
+                          aria-hidden="true"
+                          className="pointer-events-none absolute inset-0 z-50 overflow-visible"
+                          width={curriculumMappingSize.width}
+                          height={curriculumMappingSize.height}
                         >
-                          <p className="px-1 pb-2 text-xs font-semibold uppercase tracking-wide text-slate-700">{zone.label}</p>
-                          <div className={`flex max-w-full items-start gap-3 pb-1 ${zone.label === "Current" ? "flex-col" : "overflow-x-auto"}`}>
-                            {zone.columns.map((column) => (
-                              <div key={`${zone.label}-${column.year}-${column.semester}`} className="w-fit max-w-full shrink-0 overflow-hidden rounded-lg border border-slate-200 bg-white">
-                                <div className={`w-fit max-w-full whitespace-nowrap border-b px-4 py-3 ${zone.headerClass}`}>
-                                  <h4 className="text-sm font-semibold">{getCurriculumPeriodLabel(column.year, column.semester)}</h4>
-                                </div>
-                                <div className="divide-y divide-slate-100">
-                                  {column.subjects.length > 0 ? column.subjects.map((subject, index) => {
-                                    const prerequisites = getSubjectPrerequisites(subject);
-                                    return (
-                                      <div
-                                        key={`${subject.subject_code || subject.code || "subject"}-${index}`}
-                                        className="w-fit max-w-full whitespace-nowrap px-4 py-3"
-                                      >
-                                        <p
-                                          ref={(element) => {
-                                            const code = String(subject.subject_code || subject.code || "").trim().toUpperCase();
-                                            if (code) mappingSubjectRefs.current[code] = { element, zone: zone.label };
-                                          }}
-                                            className={`rounded-md px-1 font-mono text-xs font-bold transition-all duration-150 ${hasPrerequisites(subject.subject_code || subject.code) ? "cursor-pointer" : "cursor-default"} ${isSubjectConnectionActive(subject.subject_code || subject.code)
-                                              ? "bg-emerald-100 text-emerald-950 ring-2 ring-emerald-700"
-                                              : "text-slate-800"
-                                              }`}
-                                            onMouseEnter={() => {
-                                              const code = String(subject.subject_code || subject.code || "").trim().toUpperCase();
-                                              if (hasPrerequisites(code)) setHoveredSubjectCode(code);
-                                            }}
-                                            onMouseLeave={() => {
-                                              if (hoveredSubjectCode === String(subject.subject_code || subject.code || "").trim().toUpperCase()) {
-                                                setHoveredSubjectCode(null);
-                                              }
-                                            }}
-                                            onClick={() => handleSubjectConnectionClick(subject.subject_code || subject.code)}
-                                        >
-                                          {subject.subject_code || subject.code || "-"}
-                                        </p>
-                                        {prerequisites && (
-                                          <p className="mt-2 flex items-center gap-1.5 text-[0.68rem] font-semibold text-slate-500">
-                                            <i className="fa-solid fa-arrow-left text-[0.6rem]" aria-hidden="true" />
-                                            <span>Pre: {prerequisites}</span>
-                                          </p>
-                                        )}
-                                      </div>
-                                    );
-                                  }) : (
-                                    <p className="px-4 py-6 text-center text-xs font-medium text-slate-400">No subjects listed.</p>
-                                  )}
-                                </div>
-                              </div>
-                            ))}
-                          </div>
-                        </section>
-                      ))}
-                      <svg
-                        aria-hidden="true"
-                        className="pointer-events-none absolute inset-0 z-50 overflow-visible"
-                        width={curriculumMappingSize.width}
-                        height={curriculumMappingSize.height}
-                      >
-                        {curriculumMappingLines.map((line) => (
-                            <g key={line.id}>
-                              <path
-                                d={line.path}
-                                fill="none"
-                                stroke={isConnectionActive(line) ? "#10b981" : "#64748b"}
-                                opacity={isConnectionActive(line) ? "1" : "0.12"}
-                                strokeLinecap="round"
-                                strokeLinejoin="round"
-                                strokeWidth={isConnectionActive(line) ? "3" : "2"}
-                                className="transition-all duration-150"
-                              />
-                              <circle cx={line.startX} cy={line.startY} r="3" fill={isConnectionActive(line) ? "#10b981" : "#64748b"} opacity={isConnectionActive(line) ? "1" : "0.12"} />
-                              <circle cx={line.endX} cy={line.endY} r="3" fill={isConnectionActive(line) ? "#10b981" : "#64748b"} opacity={isConnectionActive(line) ? "1" : "0.12"} />
-                            </g>
-                          ))}
-                      </svg>
+                          {curriculumMappingLines.map((line) => {
+                            const active = isConnectionActive(line);
+                            const color = line.isFailed ? "#ef4444" : "#10b981";
+                            return (
+                              <g key={line.id}>
+                                <path
+                                  d={line.path}
+                                  fill="none"
+                                  stroke={active ? color : "#94a3b8"}
+                                  opacity={active ? "1" : "0.22"}
+                                  strokeLinecap="round"
+                                  strokeLinejoin="round"
+                                  strokeWidth={active ? "2.5" : "1.75"}
+                                  className="transition-all duration-150"
+                                />
+                                <circle
+                                  cx={line.startX}
+                                  cy={line.startY}
+                                  r={active ? 3.5 : 2.5}
+                                  fill={active ? color : "#94a3b8"}
+                                  opacity={active ? "1" : "0.3"}
+                                />
+                                <circle
+                                  cx={line.endX}
+                                  cy={line.endY}
+                                  r={active ? 3.5 : 2.5}
+                                  fill={active ? color : "#94a3b8"}
+                                  opacity={active ? "1" : "0.3"}
+                                />
+                              </g>
+                            );
+                          })}
+                        </svg>
                       </div>
                     </div>
                   ) : (
-                  <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
-                    <table className="min-w-full border-collapse text-sm">
-                      {selectedSubjectView === "schedule" ? (
-                        <thead className="border-b border-[#d3dfd1] bg-[#edf3ec] text-[#315B46]">
-                          <tr>
-                            <th className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider">Subject</th>
-                            <th className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider">Day</th>
-                            <th className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider">Time</th>
-                            <th className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider">Room</th>
-                            <th className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider">Professor</th>
-                          </tr>
-                        </thead>
-                      ) : (
-                        <thead className="border-b border-[#d3dfd1] bg-[#edf3ec] text-[#315B46]">
-                          <tr>
-                            <th className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider">Code</th>
-                            <th className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider">Title</th>
-                            <th className="px-4 py-3 text-center text-xs font-semibold uppercase tracking-wider">Lec</th>
-                            <th className="px-4 py-3 text-center text-xs font-semibold uppercase tracking-wider">Lab</th>
-                            <th className="px-4 py-3 text-center text-xs font-semibold uppercase tracking-wider">Units</th>
-                          </tr>
-                        </thead>
-                      )}
-                      <tbody className="divide-y divide-slate-100">
+                    <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+                      <table className="min-w-full border-collapse text-sm">
                         {selectedSubjectView === "schedule" ? (
-                          selectedSubjectSubjects.map((cls, index) => (
-                            <tr key={index} className="hover:bg-slate-50/80">
-                              <td className="px-4 py-3 font-semibold font-mono text-xs text-slate-800">{cls.subjectCode ?? cls.subject_code ?? "-"}</td>
-                              <td className="px-4 py-3 text-slate-700 text-xs font-medium">{Array.isArray(cls.days) ? cls.days.join(", ") : cls.day ?? "-"}</td>
-                              <td className="px-4 py-3 text-slate-700 text-xs font-medium">{formatScheduleTimeRange(cls.startTime, cls.endTime)}</td>
-                              <td className="px-4 py-3 text-slate-700 text-xs">{cls.roomName ?? cls.room_name ?? "-"}</td>
-                              <td className="px-4 py-3 text-slate-700 text-xs">{cls.profName ?? cls.professor ?? cls.progName ?? "-"}</td>
+                          <thead className="border-b border-[#d3dfd1] bg-[#edf3ec] text-[#315B46]">
+                            <tr>
+                              <th className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider">Subject</th>
+                              <th className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider">Day</th>
+                              <th className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider">Time</th>
+                              <th className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider">Room</th>
+                              <th className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider">Professor</th>
                             </tr>
-                          ))
+                          </thead>
                         ) : (
-                          selectedSubjectSubjects.map((subject, index) => (
-                            <tr key={`${subject.subject_code || subject.code || "subject"}-${index}`} className="hover:bg-slate-50/80">
-                              <td className="whitespace-nowrap px-4 py-3 font-semibold font-mono text-xs text-slate-800">
-                                {subject.subject_code || subject.code || "-"}
-                              </td>
-                              <td className="px-4 py-3 text-slate-700 text-xs font-medium">{subject.title || "-"}</td>
-                              <td className="px-4 py-3 text-center text-slate-600 text-xs">{subject.lecture ?? 0}</td>
-                              <td className="px-4 py-3 text-center text-slate-600 text-xs">{subject.laboratory ?? 0}</td>
-                              <td className="px-4 py-3 text-center font-bold text-emerald-800 text-xs">{subject.units ?? 0}</td>
+                          <thead className="border-b border-[#d3dfd1] bg-[#edf3ec] text-[#315B46]">
+                            <tr>
+                              <th className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider">Code</th>
+                              <th className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider">Title</th>
+                              <th className="px-4 py-3 text-center text-xs font-semibold uppercase tracking-wider">Lec</th>
+                              <th className="px-4 py-3 text-center text-xs font-semibold uppercase tracking-wider">Lab</th>
+                              <th className="px-4 py-3 text-center text-xs font-semibold uppercase tracking-wider">Units</th>
+                              <th className="px-4 py-3 text-center text-xs font-semibold uppercase tracking-wider">Grade</th>
                             </tr>
-                          ))
+                          </thead>
                         )}
-                      </tbody>
-                    </table>
-                  </div>
+                        <tbody className="divide-y divide-slate-100">
+                          {selectedSubjectView === "schedule" ? (
+                            selectedSubjectSubjects.map((cls, index) => (
+                              <tr key={index} className="hover:bg-slate-50/80">
+                                <td className="px-4 py-3 font-semibold font-mono text-xs text-slate-800">{cls.subjectCode ?? cls.subject_code ?? "-"}</td>
+                                <td className="px-4 py-3 text-slate-700 text-xs font-medium">{Array.isArray(cls.days) ? cls.days.join(", ") : cls.day ?? "-"}</td>
+                                <td className="px-4 py-3 text-slate-700 text-xs font-medium">{formatScheduleTimeRange(cls.startTime, cls.endTime)}</td>
+                                <td className="px-4 py-3 text-slate-700 text-xs">{cls.roomName ?? cls.room_name ?? "-"}</td>
+                                <td className="px-4 py-3 text-slate-700 text-xs">{cls.profName ?? cls.professor ?? cls.progName ?? "-"}</td>
+                              </tr>
+                            ))
+                          ) : (
+                            selectedSubjectSubjects.map((subject, index) => {
+                              const code = String(subject.subject_code || subject.code || "").trim().toUpperCase();
+                              const gradeObj = studentGrades[code];
+                              return (
+                                <tr key={`${code || "subject"}-${index}`} className="hover:bg-slate-50/80">
+                                  <td className="whitespace-nowrap px-4 py-3 font-semibold font-mono text-xs text-slate-800">
+                                    {code || "-"}
+                                  </td>
+                                  <td className="px-4 py-3 text-slate-700 text-xs font-medium">{subject.title || "-"}</td>
+                                  <td className="px-4 py-3 text-center text-slate-600 text-xs">{subject.lecture ?? 0}</td>
+                                  <td className="px-4 py-3 text-center text-slate-600 text-xs">{subject.laboratory ?? 0}</td>
+                                  <td className="px-4 py-3 text-center font-bold text-emerald-800 text-xs">{subject.units ?? 0}</td>
+                                  <td className="px-4 py-3 text-center font-mono font-bold text-slate-700 text-xs">
+                                    {formatGradeDisplay(gradeObj)}
+                                  </td>
+                                </tr>
+                              );
+                            })
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
                   )
                 )}
               </div>
