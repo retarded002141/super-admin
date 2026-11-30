@@ -196,6 +196,14 @@ function formatDetailValue(key, value) {
 
   if (Array.isArray(value)) {
     if (value.length === 0) return "—";
+    if (key === "subjects" || key === "irregularSubjects") {
+      const subjectIds = value
+        .map((subject) =>
+          subject && typeof subject === "object" ? subject.subjectId : subject
+        )
+        .filter((subjectId) => subjectId !== null && subjectId !== undefined && subjectId !== "");
+      return subjectIds.length > 0 ? subjectIds.join(", ") : "—";
+    }
     return value.join(", ");
   }
 
