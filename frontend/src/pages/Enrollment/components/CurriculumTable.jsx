@@ -539,10 +539,10 @@ export default function CurriculumTable({ onRegularImportSuccess }) {
           <div className="w-full max-w-6xl rounded-xl bg-white shadow-2xl border border-gray-200 overflow-hidden my-4">
             <div className="flex items-center justify-between p-5 border-b border-gray-100">
               <div>
-                <h3 className="text-xl font-bold text-gray-900">Irregular Curriculum</h3>
-                <p className="text-sm text-gray-600 mt-1">
+                <h3 className="text-xl font-bold text-gray-900">
                   {selectedIrregularStudent?.studentNumber} <span className="mx-1">•</span> {`${selectedIrregularStudent?.firstName ?? ""} ${selectedIrregularStudent?.lastName ?? ""}`.trim()}
-                </p>
+                </h3>
+                <p className="text-sm text-gray-600 mt-1">Irregular Curriculum</p>
               </div>
               <button
                 onClick={() => {
