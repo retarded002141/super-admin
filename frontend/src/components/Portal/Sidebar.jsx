@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import iitiLogo from '../../assets/iitilogo.png';
 import '../../stylesheets/Portal/sidebar.css';
+import { PRE_ADVISING_API } from '../../pages/Pre-advising/services/api';
 
 export function Sidebar({ activeTab, setActiveTab, onLogout }) {
   const [isPreAdmissionExpanded, setIsPreAdmissionExpanded] = useState(false);
@@ -8,6 +9,47 @@ export function Sidebar({ activeTab, setActiveTab, onLogout }) {
   const [isPortalExpanded, setIsPortalExpanded] = useState(false);
   const [isGradingExpanded, setIsGradingExpanded] = useState(false);
   const [isPreAdvisingExpanded, setIsPreAdvisingExpanded] = useState(false);
+
+  // Global Academic Term state
+  const [activeTerm, setActiveTerm] = useState({
+    semester: '1st Semester',
+    academicYear: '2026-2027'
+  });
+
+  useEffect(() => {
+    let isMounted = true;
+    const fetchTerm = async () => {
+      try {
+        const res = await fetch(`${PRE_ADVISING_API}/settings`);
+        if (res.ok && isMounted) {
+          const data = await res.json();
+          const sem = data.semester || (data.activeSemesterShort ? `${data.activeSemesterShort} Semester` : '1st Semester');
+          const ay = data.academicYear || data.schoolYear || '2026-2027';
+          setActiveTerm({ semester: sem, academicYear: ay });
+        }
+      } catch (err) {
+        // Silently use defaults if offline
+      }
+    };
+
+    fetchTerm();
+
+    // Listen to real-time term updates from AcademicTermSettings page
+    const handleTermUpdated = (event) => {
+      if (event?.detail) {
+        const d = event.detail;
+        const sem = d.semester || (d.activeSemesterShort ? `${d.activeSemesterShort} Semester` : '1st Semester');
+        const ay = d.academicYear || d.schoolYear || '2026-2027';
+        setActiveTerm({ semester: sem, academicYear: ay });
+      }
+    };
+
+    window.addEventListener('academicTermUpdated', handleTermUpdated);
+    return () => {
+      isMounted = false;
+      window.removeEventListener('academicTermUpdated', handleTermUpdated);
+    };
+  }, []);
 
   const mainMenuItems = [
     { id: 'evaluation', label: 'Evaluation System' },
@@ -59,6 +101,35 @@ export function Sidebar({ activeTab, setActiveTab, onLogout }) {
       </div>
 
       <nav className="sidebar-nav">
+        {/* GLOBAL ACTIVE ACADEMIC TERM DISPLAY / SWITCHER SHORTCUT */}
+        <div className="active-term-card-container">
+          <button
+            type="button"
+            onClick={() => setActiveTab('academic-term-settings')}
+            className={`active-term-card ${activeTab === 'academic-term-settings' ? 'active' : ''}`}
+            title="Click to manage Academic Year & Semester"
+          >
+            <div className="active-term-header">
+              <div className="active-term-badge">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                  <rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect>
+                  <line x1="16" y1="2" x2="16" y2="6"></line>
+                  <line x1="8" y1="2" x2="8" y2="6"></line>
+                  <line x1="3" y1="10" x2="21" y2="10"></line>
+                </svg>
+                <span>ACADEMIC TERM</span>
+              </div>
+              <span className="active-term-action">Change</span>
+            </div>
+
+            <div className="active-term-body">
+              <span className="active-term-semester">{activeTerm.semester}</span>
+              <span className="active-term-sep">·</span>
+              <span className="active-term-year">A.Y. {activeTerm.academicYear}</span>
+            </div>
+          </button>
+        </div>
+
         {/* Pre-Admission Dropdown */}
         <div className="nav-group">
           <button
@@ -146,7 +217,7 @@ export function Sidebar({ activeTab, setActiveTab, onLogout }) {
           </button>
         ))}
 
-                {/* Grading System Dropdown */}
+        {/* Grading System Dropdown */}
         <div className="nav-group">
           <button
             onClick={() => setIsGradingExpanded(!isGradingExpanded)}

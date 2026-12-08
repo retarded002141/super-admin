@@ -48,6 +48,10 @@ def serialize_mongo_doc(data):
         return {k: serialize_mongo_doc(v) for k, v in sanitized.items()}
     elif isinstance(data, ObjectId):
         return str(data)
+    elif isinstance(data, datetime):
+        if data.tzinfo is None:
+            data = data.replace(tzinfo=timezone.utc)
+        return data.isoformat()
     return data
 
 def parse_year_int(val):
@@ -85,34 +89,252 @@ def get_applicant_id_variants(applicant_id: Any) -> list:
         return [clean_id, clean_id[2:]]
     return [f"A-{clean_id}", clean_id]
 
+def extract_short_semester(raw_sem: Any) -> str:
+    """Normalizes semester labels into '1st', '2nd', or 'Summer'."""
+    s = str(raw_sem or "1st").strip()
+    lower = s.lower()
+    if "sum" in lower:
+        return "Summer"
+    if lower.startswith("2") or "second" in lower:
+        return "2nd"
+    if lower.startswith("1") or "first" in lower:
+        return "1st"
+    return s.split(" ")[0] if s else "1st"
+
+def parse_offered_term(term_str: Any) -> tuple[str, str]:
+    """Extracts (short_semester, YYYY-YYYY academic_year) from an offeredSemester string."""
+    raw = str(term_str or "").strip()
+    sem_short = extract_short_semester(raw) if raw else ""
+    ay_match = re.search(r"(\d{4})\s*-\s*(\d{4})", raw)
+    ay = f"{ay_match.group(1)}-{ay_match.group(2)}" if ay_match else ""
+    return sem_short, ay
+
+async def get_global_academic_term() -> dict:
+    """
+    Fetches the active academic term from db.globalsettings.
+    Falls back gracefully to db.systemsettings (term fields only) or default 2026-2027 1st Semester.
+    """
+    term_doc = await db.globalsettings.find_one({"_id": "GLOBAL_ACADEMIC_TERM"})
+    if not term_doc:
+        term_doc = await db.globalsettings.find_one({"settingKey": "academic_term"})
+    
+    if term_doc:
+        ay = term_doc.get("academicYear") or term_doc.get("schoolYear") or "2026-2027"
+        sem = term_doc.get("semester") or "1st Semester"
+        sem_short = term_doc.get("semesterShort") or term_doc.get("activeSemesterShort") or extract_short_semester(sem)
+        ay_short = term_doc.get("academicYearShort") or (f"{ay.split('-')[0][-2:]}-{ay.split('-')[1][-2:]}" if "-" in ay else "26-27")
+        term_str = term_doc.get("activeTermString") or f"{sem} {ay.replace('-', ' - ')}"
+        return {
+            **serialize_mongo_doc(term_doc),
+            "academicYear": ay,
+            "schoolYear": ay,
+            "semester": sem,
+            "semesterShort": sem_short,
+            "activeSemesterShort": sem_short,
+            "academicYearShort": ay_short,
+            "activeTermString": term_str
+        }
+
+    # Fallback to legacy systemsettings (strip everything except academic year/semester)
+    legacy = await db.systemsettings.find_one({"systemName": "BTECH - IITI Pre-Admission System"})
+    if legacy:
+        raw_sem = legacy.get("semester") or "1st Semester"
+        sem_short = extract_short_semester(raw_sem)
+        raw_year = legacy.get("schoolYear") or legacy.get("academicYear") or "2026-2027"
+        ay_match = re.search(r"(\d{4})\D+(\d{4})", str(raw_year))
+        ay_short = f"{ay_match.group(1)[-2:]}-{ay_match.group(2)[-2:]}" if ay_match else "26-27"
+        return {
+            "academicYear": raw_year,
+            "schoolYear": raw_year,
+            "semester": raw_sem,
+            "semesterShort": sem_short,
+            "activeSemesterShort": sem_short,
+            "academicYearShort": ay_short,
+            "activeTermString": f"{raw_sem} {str(raw_year).replace('-', ' - ')}"
+        }
+
+    return {
+        "academicYear": "2026-2027",
+        "schoolYear": "2026-2027",
+        "semester": "1st Semester",
+        "semesterShort": "1st",
+        "activeSemesterShort": "1st",
+        "academicYearShort": "26-27",
+        "activeTermString": "1st Semester 2026 - 2027"
+    }
+
+def resolve_term_pair(settings_doc: Optional[dict]) -> tuple[str, str]:
+    """Returns (short_semester, academic_year) from a settings document."""
+    if not settings_doc:
+        return "1st", "2026-2027"
+    raw_sem = settings_doc.get("semester") or "1st Semester"
+    sem_short = (
+        settings_doc.get("semesterShort")
+        or settings_doc.get("activeSemesterShort")
+        or extract_short_semester(raw_sem)
+    )
+    academic_year = settings_doc.get("academicYear") or settings_doc.get("schoolYear") or "2026-2027"
+    return sem_short, academic_year
+
+def optional_float(val) -> Optional[float]:
+    if val is None or val == "":
+        return None
+    try:
+        return float(val)
+    except (ValueError, TypeError):
+        return None
+
+def extract_section_letter(section_val: Any, year_val: Any = None) -> str:
+    """Normalizes section strings like 'BSIT-1A', '1A', or 'A' to the bare section code (e.g. 'A')."""
+    s = str(section_val or "A").strip().upper()
+    if "-" in s:
+        s = s.split("-", 1)[1].strip()
+    if year_val is not None:
+        y_str = str(parse_year_int(year_val))
+        if s.startswith(y_str) and len(s) > len(y_str):
+            s = s[len(y_str):]
+    else:
+        match = re.match(r"^\d+([A-Z0-9]+)$", s)
+        if match:
+            s = match.group(1)
+    return s or "A"
+
+def extract_applicant_program(doc: dict) -> str:
+    """Resolves an applicant's assigned program in priority order matching Pre-Admission."""
+    if not doc:
+        return "BSIT"
+    reassigned = doc.get("reassignedProgram")
+    reconsider = doc.get("reconsiderationProgram")
+    active = doc.get("activeProgram")
+    fallback_choice = doc.get("secondChoice") if doc.get("isRejectedFirstChoice") else doc.get("firstChoice")
+    raw = str(active or reassigned or reconsider or fallback_choice or doc.get("course") or doc.get("program") or "BSIT").strip()
+    return raw.split("-")[0].strip() if "-" in raw else (raw or "BSIT")
+
+def evaluate_grade_record(record: dict) -> dict:
+    """
+    Evaluates a flat db.grades record matching the Grading module's 30%/70% cascade
+    and 1.00-5.00 scale (<= 3.00 passed, > 3.00 failed). Leaves ungraded null records as 'in_progress'.
+    """
+    parts = str(record.get("section_id") or "").split("-")
+    subject_code = str(
+        record.get("subjectCode") or record.get("subject_code") or (parts[-1] if parts else "")
+    ).strip().upper()
+
+    computed = record.get("computedGrades") or {}
+    raw_snaps = record.get("rawSnapshots") or {}
+
+    prelim = optional_float(computed.get("prelim"))
+    if prelim is None:
+        prelim = optional_float(raw_snaps.get("prelim") if raw_snaps.get("prelim") is not None else record.get("prelim"))
+
+    raw_mid = optional_float(computed.get("raw_midterm"))
+    if raw_mid is None:
+        raw_mid = optional_float(raw_snaps.get("midterm") if raw_snaps.get("midterm") is not None else record.get("rawMid"))
+    mid = optional_float(computed.get("midterm"))
+    if mid is None:
+        mid = raw_mid
+
+    raw_pre = optional_float(computed.get("raw_prefinal"))
+    if raw_pre is None:
+        raw_pre = optional_float(raw_snaps.get("prefinal") if raw_snaps.get("prefinal") is not None else record.get("rawPre"))
+    pre = optional_float(computed.get("prefinal"))
+    if pre is None:
+        pre = raw_pre
+
+    raw_fin = optional_float(computed.get("raw_final"))
+    if raw_fin is None:
+        raw_fin = optional_float(raw_snaps.get("final") if raw_snaps.get("final") is not None else record.get("rawFinal"))
+    comp_final = optional_float(computed.get("final"))
+    fin = comp_final if comp_final is not None else raw_fin
+
+    equiv_raw = computed.get("equivalent")
+    equiv_str = str(equiv_raw or "").strip().lower()
+    status_str = str(record.get("status") or "").strip().lower()
+    is_credited = status_str == "credited" or equiv_str == "credited"
+
+    if is_credited:
+        status = "credited"
+        final_grade = "Credited"
+    else:
+        equiv_num = optional_float(equiv_raw)
+        if equiv_num is not None:
+            status = "passed" if equiv_num <= 3.0 else "failed"
+            final_grade = round(equiv_num, 2)
+        elif comp_final is not None:
+            status = "passed" if comp_final >= 75.0 else "failed"
+            final_grade = round(comp_final, 2)
+        elif prelim is not None and raw_mid is not None and raw_pre is not None and raw_fin is not None:
+            calc_mid = round((prelim * 0.30) + (raw_mid * 0.70), 2)
+            calc_pre = round((calc_mid * 0.30) + (raw_pre * 0.70), 2)
+            calc_fin = round((calc_pre * 0.30) + (raw_fin * 0.70), 2)
+            status = "passed" if calc_fin >= 75.0 else "failed"
+            final_grade = calc_fin
+        elif status_str in ("passed", "completed", "failed", "inc"):
+            status = status_str
+            final_grade = None
+        else:
+            status = "in_progress"
+            final_grade = None
+
+    return {
+        "subjectCode": subject_code,
+        "status": status,
+        "finalGrade": final_grade,
+        "prelim": "Credited" if is_credited else prelim,
+        "midterm": "Credited" if is_credited else mid,
+        "preFinal": "Credited" if is_credited else pre,
+        "final": "Credited" if is_credited else fin,
+        "semester": record.get("semester") or "1st",
+        "schoolYear": record.get("academic_year") or record.get("schoolYear") or "2026-2027",
+        "originalSectionId": record.get("section_id") or record.get("section"),
+        "isCredited": is_credited,
+    }
+
+def matches_active_term(record: dict, active_sem_short: str, db_academic_year: str) -> bool:
+    """Checks whether an advising record belongs to the currently active academic term."""
+    rec_sem = extract_short_semester(record.get("semester") or "")
+    if rec_sem != active_sem_short:
+        return False
+
+    rec_ay = str(record.get("academicYear") or record.get("schoolYear") or "").strip()
+    if rec_ay:
+        return rec_ay.replace(" ", "") == db_academic_year.replace(" ", "")
+
+    term_id = str(record.get("termId") or "").strip()
+    year_match = re.search(r"(\d{4})", term_id)
+    if year_match:
+        start_year = db_academic_year.split("-")[0]
+        return year_match.group(1) == start_year
+
+    return True
+
 async def sanitize_advising_payload(payload: dict, settings_doc: Optional[dict] = None) -> dict:
     """
     Defensive guard ensuring all required downstream Enrollment fields
-    (year, semester, section, targetSection) are populated before saving to db.advisingrecords.
+    (year, semester, section, targetSection, academicYear) are populated cleanly
+    before saving to db.advisingrecords.
     """
     if not payload:
         return payload
 
     payload = dict(payload)
     payload.pop("_id", None)
+    payload.pop("fullSection", None)
 
     current_time = datetime.now(timezone.utc)
     payload["updatedAt"] = current_time
 
     applicant_id = str(payload.get("applicantID") or payload.get("studentNumber") or "").strip()
-    if not payload.get("advisingId"):
-        payload["advisingId"] = f"adv_{applicant_id}_{int(current_time.timestamp())}"
-
-    default_sem = "1st"
-    if settings_doc:
-        default_sem = str(settings_doc.get("semester", "1st Semester")).split(" ")[0]
+    default_sem, default_ay = resolve_term_pair(settings_doc)
 
     # Look up student/applicant if year, section, or program is missing
     student_doc = None
     if not payload.get("year") or not payload.get("section"):
-        student_doc = await db.students.find_one({"$or": [{"studentNumber": applicant_id}, {"student_id": applicant_id}]})
+        variants = get_applicant_id_variants(applicant_id)
+        student_doc = await db.students.find_one(
+            {"$or": [{"studentNumber": applicant_id}, {"student_id": applicant_id}, {"applicantId": {"$in": variants}}]}
+        )
         if not student_doc:
-            variants = get_applicant_id_variants(applicant_id)
             student_doc = await db.applicants.find_one({"$or": [{"applicantId": v} for v in variants]})
 
     fallback_year = "1"
@@ -121,33 +343,33 @@ async def sanitize_advising_payload(payload: dict, settings_doc: Optional[dict] 
     if student_doc:
         fallback_year = str(student_doc.get("year") or student_doc.get("yearLevel") or "1")
         fallback_section = str(student_doc.get("section") or "A")
-        prog = str(student_doc.get("course") or student_doc.get("program") or student_doc.get("activeProgram") or "BSIT")
-        fallback_program = prog.split("-")[0].strip() if "-" in prog else prog
+        fallback_program = extract_applicant_program(student_doc)
 
-    year_val = str(payload.get("year") or fallback_year).strip()
-    sem_val = str(payload.get("semester") or default_sem).strip()
-    sec_raw = str(payload.get("section") or fallback_section).strip()
-    
-    clean_sec = format_section_name(fallback_program, year_val, sec_raw)
+    year_val = str(parse_year_int(payload.get("year") or fallback_year))
+    sem_val = extract_short_semester(payload.get("semester") or default_sem)
+    ay_val = str(payload.get("academicYear") or payload.get("schoolYear") or default_ay).strip()
+    sec_letter = extract_section_letter(payload.get("section") or fallback_section, year_val)
 
+    # Deterministic per-term advisingId prevents duplicate advising records on re-save
+    payload["advisingId"] = f"ADV-{applicant_id}-{ay_val}-{sem_val}"
     payload["year"] = year_val
     payload["semester"] = sem_val
-    payload["section"] = clean_sec
+    payload["academicYear"] = ay_val
+    payload["section"] = sec_letter
     payload["enrollmentStatus"] = payload.get("enrollmentStatus") or "advised"
 
-    # Sanitize advisedSubjects for irregular placements
+    # Sanitize advisedSubjects for irregular placements (Enrollment expects bare section letters)
     advised_subjects = payload.get("advisedSubjects", [])
     if isinstance(advised_subjects, list):
         sanitized_subjects = []
         for sub in advised_subjects:
             if isinstance(sub, dict):
                 sub_dict = dict(sub)
-                if not sub_dict.get("targetYear"):
-                    sub_dict["targetYear"] = year_val
-                if not sub_dict.get("targetSection"):
-                    sub_dict["targetSection"] = clean_sec
-                if not sub_dict.get("targetSemester"):
-                    sub_dict["targetSemester"] = sem_val
+                sub_year = str(parse_year_int(sub_dict.get("targetYear") or year_val))
+                sub_sec = extract_section_letter(sub_dict.get("targetSection") or sec_letter, sub_year)
+                sub_dict["targetYear"] = sub_year
+                sub_dict["targetSection"] = sub_sec
+                sub_dict["targetSemester"] = extract_short_semester(sub_dict.get("targetSemester") or sem_val)
                 if not sub_dict.get("targetProgram"):
                     sub_dict["targetProgram"] = fallback_program
                 sanitized_subjects.append(sub_dict)
@@ -174,9 +396,11 @@ async def get_schedules():
                 if s.get("program") and s.get("year") and s.get("section") else ""
             )
             
+            sem_val = s.get("semester")
+            term_label = "Summer Term" if str(sem_val or "").strip().lower() == "summer" else f"{sem_val} Semester"
             offered_semester = s.get("offeredSemester") or (
-                f"{s.get('semester')} Semester {safe_academic_year}" 
-                if s.get("semester") and safe_academic_year else ""
+                f"{term_label} {safe_academic_year}"
+                if sem_val and safe_academic_year else ""
             )
             
             s["sectionName"] = section_name
@@ -192,17 +416,18 @@ async def get_students():
     try:
         students_cursor, applicants_cursor, advising_cursor, grades_cursor, curr_cursor, settings, sched_cursor = await asyncio.gather(
             db.students.find({}).to_list(None),
-            # Defensive Admission ingestion query supporting both admissionStatus and slotStatus (case-insensitive)
+            # Only ingest applicants who actually accepted their slot (exclude unaccepted 'Confirmed' & already 'Enrolled')
             db.applicants.find({
                 "$or": [
-                    {"admissionStatus": {"$in": ["Admitted", "admitted", "Confirmed", "confirmed", "Advising Completed", "advising completed"]}},
+                    {"admissionStatus": {"$in": ["Admitted", "admitted", "Advising Completed", "advising completed"]}},
                     {"slotStatus": {"$in": ["Admitted", "admitted"]}}
-                ]
+                ],
+                "status": {"$ne": "Enrolled"}
             }).to_list(None),
             db.advisingrecords.find({}).to_list(None),
             db.grades.find({}).to_list(None),
             db.curriculums.find({}).to_list(None),
-            db.systemsettings.find_one({"systemName": "BTECH - IITI Pre-Admission System"}),
+            get_global_academic_term(),
             db.schedules.find({}).to_list(None)
         )
 
@@ -212,9 +437,7 @@ async def get_students():
                 for sub in sem.get("subjects", []):
                     prereq_map[sub.get("subject_code")] = sub.get("prerequisites", [])
 
-        raw_semester = (settings.get("semester") or "1st Semester") if settings else "1st Semester"
-        active_sem_short = str(raw_semester).split(" ")[0]
-        db_academic_year = (settings.get("schoolYear") or "2026-2027") if settings else "2026-2027"
+        active_sem_short, db_academic_year = resolve_term_pair(settings)
 
         active_schedules = [
             s for s in sched_cursor
@@ -222,25 +445,52 @@ async def get_students():
         ]
 
         unified_users = []
+        enrolled_id_variants = set()
+        enrolled_emails = set()
 
         for s in serialize_mongo_doc(students_cursor):
             s["isApplicant"] = False
+            # Support newly enrolled freshmen whose studentNumber has not been assigned yet
+            s_id = str(
+                s.get("studentNumber")
+                or s.get("student_id")
+                or s.get("studentId")
+                or s.get("applicantId")
+                or s.get("applicantID")
+                or ""
+            ).strip()
+            if s_id:
+                s["studentNumber"] = s_id
+                for k in ("studentNumber", "student_id", "studentId", "applicantId", "applicantID"):
+                    val = str(s.get(k) or "").strip()
+                    if val:
+                        enrolled_id_variants.update(get_applicant_id_variants(val))
+                        enrolled_id_variants.add(val)
+            email_val = str(s.get("email") or "").strip().lower()
+            if email_val:
+                enrolled_emails.add(email_val)
             unified_users.append(s)
 
         for a in serialize_mongo_doc(applicants_cursor):
-            app_id = a.get("applicantId")
+            app_id = str(a.get("applicantId") or "").strip()
             if not app_id:
                 continue
 
-            # Fix: extract course code using split("-")[0] instead of split("-")[-1]
-            program_full = str(a.get("activeProgram") or a.get("firstChoice") or "BSIT").strip()
-            course_code = program_full.split("-")[0].strip() if "-" in program_full else (program_full or "BSIT")
+            # Deduplicate: skip applicants already copied into db.students by Enrollment
+            if str(a.get("status") or "").strip().lower() == "enrolled":
+                continue
+            app_variants = set(get_applicant_id_variants(app_id) + [app_id])
+            app_email = str(a.get("email") or "").strip().lower()
+            if (app_variants & enrolled_id_variants) or (app_email and app_email in enrolled_emails):
+                continue
+
+            course_code = extract_applicant_program(a)
 
             applicant_type = str(a.get("applicantType") or "SHS Graduate")
             is_transferee = applicant_type.strip().lower() == "transferee"
 
             raw_sec = str(a.get("section") or "A").strip()
-            a["studentNumber"] = str(app_id)
+            a["studentNumber"] = app_id
             a["course"] = course_code
             a["year"] = "1"
             a["yearLevel"] = 1
@@ -253,12 +503,23 @@ async def get_students():
         students_with_grades = []
 
         for student in unified_users:
-            student_num = str(student.get("studentNumber") or student.get("student_id") or student.get("studentId") or "")
+            student_num = str(
+                student.get("studentNumber")
+                or student.get("student_id")
+                or student.get("studentId")
+                or student.get("applicantId")
+                or ""
+            ).strip()
             if not student_num:
                 continue
 
             # Normalize applicant ID search across variants (with and without 'A-' prefix)
             id_variants = set(get_applicant_id_variants(student_num) + [student_num])
+            for alt_key in ("applicantId", "applicantID"):
+                alt_val = str(student.get(alt_key) or "").strip()
+                if alt_val:
+                    id_variants.update(get_applicant_id_variants(alt_val))
+                    id_variants.add(alt_val)
 
             advising_data = [
                 r for r in advising_cursor
@@ -283,40 +544,36 @@ async def get_students():
                                 })
 
                 if record.get("section_id") or record.get("section"):
-                    parts = str(record.get("section_id") or "").split("-")
-                    subject_code = str(
-                        record.get("subjectCode") or record.get("subject_code") or (parts[-1] if parts else "")
-                    ).upper()
-
-                    computed = record.get("computedGrades") or {}
-                    raw_snaps = record.get("rawSnapshots") or {}
-
-                    prelim = safe_float(computed.get("prelim") or raw_snaps.get("prelim") or record.get("prelim"))
-                    mid = safe_float(computed.get("raw_midterm") or computed.get("midterm") or raw_snaps.get("midterm") or record.get("rawMid"))
-                    pre = safe_float(computed.get("raw_prefinal") or computed.get("prefinal") or raw_snaps.get("prefinal") or record.get("rawPre"))
-                    fin = safe_float(computed.get("raw_final") or computed.get("final") or raw_snaps.get("final") or record.get("rawFinal"))
-
-                    equiv_str = str(computed.get("equivalent") or "").strip().lower()
-                    status_str = str(record.get("status") or "").strip().lower()
-                    is_credited = status_str == "credited" or equiv_str == "credited"
-
-                    average = (prelim + pre + mid + fin) / 4 if not is_credited else 100.0
-                    status = "credited" if is_credited else ("passed" if average >= 75 else "failed")
-
+                    evaluated = evaluate_grade_record(record)
                     flat_grades.append({
-                        "subjectCode": subject_code,
-                        "status": status,
-                        "finalGrade": "Credited" if is_credited else round(average, 2),
-                        "prelim": prelim,
-                        "midterm": mid,
-                        "preFinal": pre,
-                        "final": fin,
-                        "semester": record.get("semester") or "1st",
-                        "schoolYear": record.get("academic_year") or record.get("schoolYear") or "2025-2026",
-                        "originalSectionId": record.get("section_id") or record.get("section")
+                        "subjectCode": evaluated["subjectCode"],
+                        "status": evaluated["status"],
+                        "finalGrade": evaluated["finalGrade"],
+                        "prelim": evaluated["prelim"],
+                        "midterm": evaluated["midterm"],
+                        "preFinal": evaluated["preFinal"],
+                        "final": evaluated["final"],
+                        "semester": evaluated["semester"],
+                        "schoolYear": evaluated["schoolYear"],
+                        "originalSectionId": evaluated["originalSectionId"]
                     })
 
-            current_advised_subjects = advising_data[0].get("advisedSubjects", []) if advising_data else []
+            # Match advising records strictly to the active term (newest first)
+            active_term_advising = [
+                r for r in advising_data
+                if matches_active_term(r, active_sem_short, db_academic_year)
+            ]
+            active_term_advising.sort(
+                key=lambda r: str(r.get("updatedAt") or r.get("createdAt") or ""),
+                reverse=True
+            )
+            latest_advising = active_term_advising[0] if active_term_advising else None
+            current_advised_subjects = latest_advising.get("advisedSubjects", []) if latest_advising else []
+            computed_enrollment_status = (
+                latest_advising.get("enrollmentStatus") or "advised"
+                if latest_advising
+                else "pending"
+            )
 
             raw_status = str(student.get("status") or "Regular")
             current_status = "Regular" if raw_status.lower() in ["regular", "block"] else raw_status
@@ -327,8 +584,18 @@ async def get_students():
             if current_status.lower() == "regular":
                 is_demoted = False
 
+                passed_subjects = {
+                    g.get("subjectCode") for g in flat_grades
+                    if str(g.get("status") or "").lower() in ["passed", "credited", "completed"]
+                }
+
+                # Only fail if subject hasn't been cleared by a passing retake (ignore 'in_progress')
                 failed_grade = next(
-                    (g for g in flat_grades if str(g.get("status") or "").lower() in ["failed", "inc"]),
+                    (
+                        g for g in flat_grades
+                        if str(g.get("status") or "").lower() in ["failed", "inc"]
+                        and g.get("subjectCode") not in passed_subjects
+                    ),
                     None
                 )
                 if failed_grade:
@@ -336,11 +603,6 @@ async def get_students():
                     demotion_reason = f"Failed: {failed_grade.get('subjectCode')}"
 
                 if not is_demoted:
-                    passed_subjects = [
-                        g.get("subjectCode") for g in flat_grades
-                        if str(g.get("status") or "").lower() in ["passed", "credited", "completed"]
-                    ]
-
                     program_str = str(student.get("course") or student.get("program") or "BSIT")
                     formatted_year = parse_year_int(student.get("year") or student.get("yearLevel") or 1)
                     section_str = str(student.get("section") or "A")
@@ -366,7 +628,7 @@ async def get_students():
                     student["demotionReason"] = demotion_reason
                     if not student.get("isApplicant"):
                         gatekeeper_updates.append(UpdateOne(
-                            {"studentNumber": student_num},
+                            {"$or": [{"studentNumber": student_num}, {"student_id": student_num}, {"applicantId": student_num}]},
                             {"$set": {"status": "Irregular", "demotionReason": demotion_reason}}
                         ))
 
@@ -383,7 +645,7 @@ async def get_students():
             students_with_grades.append(serialize_mongo_doc({
                 **safe_student,
                 "studentNumber": student_num,
-                "enrollmentStatus": student.get("enrollmentStatus") or student.get("enrollment_status") or "pending",
+                "enrollmentStatus": computed_enrollment_status,
                 "year": str(formatted_year),
                 "yearLevel": formatted_year,
                 "section": full_section_string,
@@ -430,6 +692,7 @@ async def get_subjects():
     try:
         curriculums = await db.curriculums.find({}).to_list(None)
         all_formatted_subjects = []
+        seen_keys = set()
 
         for curr in curriculums:
             year_level = curr.get("year", "1st")
@@ -438,8 +701,13 @@ async def get_subjects():
                 target_semester = "1st" if sem.get("semester") == 1 else "2nd"
                 
                 for sub in sem.get("subjects", []):
+                    code = str(sub.get("subject_code") or "").strip().upper()
+                    dedup_key = (code, str(year_level), target_semester)
+                    if not code or dedup_key in seen_keys:
+                        continue
+                    seen_keys.add(dedup_key)
                     all_formatted_subjects.append({
-                        "subjectCode": sub.get("subject_code"),
+                        "subjectCode": code,
                         "subjectTitle": sub.get("title"),
                         "lecture": sub.get("lecture", 0),
                         "laboratory": sub.get("laboratory", 0),
@@ -477,12 +745,11 @@ async def save_schedule(payload: dict = Body(...)):
         parts = section_name.split("-")
         program = parts[0]
         year_section = parts[1] if len(parts) > 1 else ""
-        year_num = year_section[0] if year_section else ""
-        section = year_section[1] if len(year_section) > 1 else ""
+        ys_match = re.match(r"^(\d+)(.+)$", year_section.strip())
+        year_num = ys_match.group(1) if ys_match else (year_section[:1] if year_section else "")
+        section = ys_match.group(2).strip() if ys_match else (year_section[1:] if len(year_section) > 1 else "")
         
-        sem_parts = offered_semester.split(" Semester ")
-        formatted_semester = sem_parts[0] if sem_parts else ""
-        formatted_academic_year = sem_parts[1].replace(" ", "") if len(sem_parts) > 1 else ""
+        formatted_semester, formatted_academic_year = parse_offered_term(offered_semester)
 
         filter_query = {
             "program": program,
@@ -521,12 +788,11 @@ async def clear_schedule(payload: dict = Body(...)):
         parts = section_name.split("-")
         program = parts[0]
         year_section = parts[1] if len(parts) > 1 else ""
-        year_num = year_section[0] if year_section else ""
-        section = year_section[1] if len(year_section) > 1 else ""
+        ys_match = re.match(r"^(\d+)(.+)$", year_section.strip())
+        year_num = ys_match.group(1) if ys_match else (year_section[:1] if year_section else "")
+        section = ys_match.group(2).strip() if ys_match else (year_section[1:] if len(year_section) > 1 else "")
         
-        sem_parts = offered_semester.split(" Semester ")
-        formatted_semester = sem_parts[0] if sem_parts else ""
-        formatted_academic_year = sem_parts[1].replace(" ", "") if len(sem_parts) > 1 else ""
+        formatted_semester, formatted_academic_year = parse_offered_term(offered_semester)
 
         await db.schedules.update_one(
             {
@@ -606,7 +872,7 @@ async def save_advising(payload: dict = Body(...)):
         if not payload.get("advisedSubjects"):
             raise HTTPException(status_code=400, detail="Cannot advise student: advisedSubjects array is missing or empty.")
 
-        settings_doc = await db.systemsettings.find_one({"systemName": "BTECH - IITI Pre-Admission System"})
+        settings_doc = await get_global_academic_term()
         payload = await sanitize_advising_payload(payload, settings_doc)
 
         current_time = datetime.now(timezone.utc)
@@ -635,8 +901,9 @@ async def save_advising(payload: dict = Body(...)):
                 }}
             )
         else:
+            variants = get_applicant_id_variants(applicant_id)
             await db.students.update_one(
-                {"$or": [{"studentNumber": applicant_id}, {"student_id": applicant_id}]},
+                {"$or": [{"studentNumber": applicant_id}, {"student_id": applicant_id}, {"applicantId": {"$in": variants}}]},
                 {"$set": {
                     "enrollmentStatus": enrollment_status,
                     "enrollment_status": enrollment_status
@@ -657,15 +924,30 @@ async def batch_save_advising(payload: dict = Body(...)):
         if not isinstance(students, list) or len(students) == 0:
             raise HTTPException(status_code=400, detail="No students provided for batch processing.")
 
-        settings_doc = await db.systemsettings.find_one({"systemName": "BTECH - IITI Pre-Admission System"})
+        settings_doc = await get_global_academic_term()
         
         advising_ops = []
         student_ops = []
         applicant_ops = []
+        skipped_by_section = {}
+        skipped_count = 0
 
         for raw_s in students:
+            if not raw_s.get("advisedSubjects"):
+                skipped_count += 1
+                sec_label = str(
+                    raw_s.get("fullSection")
+                    or format_section_name(raw_s.get("program") or "BSIT", raw_s.get("year") or "1", raw_s.get("section") or "A")
+                )
+                skipped_by_section[sec_label] = skipped_by_section.get(sec_label, 0) + 1
+                continue
+
             s = await sanitize_advising_payload(raw_s, settings_doc)
-            advising_ops.append(UpdateOne({"advisingId": s.get("advisingId")}, {"$set": s}, upsert=True))
+            advising_ops.append(UpdateOne(
+                {"advisingId": s.get("advisingId")},
+                {"$set": s, "$setOnInsert": {"createdAt": s["updatedAt"]}},
+                upsert=True
+            ))
             
             app_id = s.get("applicantID")
             enroll_st = s.get("enrollmentStatus") or "advised"
@@ -678,19 +960,32 @@ async def batch_save_advising(payload: dict = Body(...)):
                 ))
             else:
                 student_ops.append(UpdateOne(
-                    {"$or": [{"studentNumber": app_id}, {"student_id": app_id}]}, 
+                    {"$or": [{"studentNumber": app_id}, {"student_id": app_id}, {"applicantId": app_id}]}, 
                     {"$set": {"enrollmentStatus": enroll_st, "enrollment_status": enroll_st}}
                 ))
 
-        tasks = [db.advisingrecords.bulk_write(advising_ops)]
+        tasks = []
+        if advising_ops:
+            tasks.append(db.advisingrecords.bulk_write(advising_ops))
         if student_ops: 
             tasks.append(db.students.bulk_write(student_ops))
         if applicant_ops: 
             tasks.append(db.applicants.bulk_write(applicant_ops))
 
-        await asyncio.gather(*tasks)
+        if tasks:
+            await asyncio.gather(*tasks)
 
-        return {"message": f"Successfully batch-advised {len(students)} students!"}
+        skipped_sections = [
+            {"section": sec, "count": cnt}
+            for sec, cnt in sorted(skipped_by_section.items())
+        ]
+
+        return {
+            "message": f"Successfully batch-advised {len(advising_ops)} students!",
+            "advisedCount": len(advising_ops),
+            "skippedCount": skipped_count,
+            "skippedSections": skipped_sections,
+        }
     except HTTPException:
         raise
     except Exception as e:
@@ -700,28 +995,24 @@ async def batch_save_advising(payload: dict = Body(...)):
 @router.get("/advising/draft-cart/{student_id}")
 async def get_draft_cart(student_id: str):
     try:
-        system_settings = await db.systemsettings.find_one({"systemName": "BTECH - IITI Pre-Admission System"})
-        raw_semester = (system_settings.get("semester") or "1st Semester") if system_settings else "1st Semester"
-        active_sem_short = str(raw_semester).split(" ")[0]
-        db_academic_year = (system_settings.get("schoolYear") or "2026-2027") if system_settings else "2026-2027"
+        system_settings = await get_global_academic_term()
+        active_sem_short, db_academic_year = resolve_term_pair(system_settings)
 
+        variants = get_applicant_id_variants(student_id)
         student = await db.students.find_one(
-            {"$or": [{"studentNumber": student_id}, {"student_id": student_id}, {"studentId": student_id}]}
+            {"$or": [{"studentNumber": student_id}, {"student_id": student_id}, {"studentId": student_id}, {"applicantId": {"$in": variants}}]}
         )
         if not student:
-            variants = get_applicant_id_variants(student_id)
             student = await db.applicants.find_one({"$or": [{"applicantId": v} for v in variants]})
             if not student:
                 raise HTTPException(status_code=404, detail="Student not found.")
             
-            program_full = str(student.get("activeProgram") or student.get("firstChoice") or "BSIT").strip()
-            s_program = program_full.split("-")[0].strip() if "-" in program_full else (program_full or "BSIT")
+            s_program = extract_applicant_program(student)
             s_year = "1"
             s_section = str(student.get("section") or "A").strip()
         else:
             s_year = str(parse_year_int(student.get("year") or student.get("yearLevel") or student.get("year_level") or "2"))
-            prog = str(student.get("program") or student.get("course") or "BSIT").strip()
-            s_program = prog.split("-")[0].strip() if "-" in prog else (prog or "BSIT")
+            s_program = extract_applicant_program(student)
             s_section = str(student.get("section") or "A").strip()
 
         id_variants = set(get_applicant_id_variants(student_id) + [student_id])
@@ -744,25 +1035,11 @@ async def get_draft_cart(student_id: str):
             
             # 2. New Schema, Real Schema & Transferee Flat Records
             if record.get("section_id") or record.get("section"):
-                parts = str(record.get("section_id") or "").split("-")
-                subj_code = str(record.get("subjectCode") or record.get("subject_code") or (parts[-1] if parts else "")).upper()
-                
-                computed = record.get("computedGrades") or {}
-                raw_snaps = record.get("rawSnapshots") or {}
-
-                prelim = safe_float(computed.get("prelim") or raw_snaps.get("prelim") or record.get("prelim"))
-                mid = safe_float(computed.get("raw_midterm") or computed.get("midterm") or raw_snaps.get("midterm") or record.get("rawMid"))
-                pre = safe_float(computed.get("raw_prefinal") or computed.get("prefinal") or raw_snaps.get("prefinal") or record.get("rawPre"))
-                fin = safe_float(computed.get("raw_final") or computed.get("final") or raw_snaps.get("final") or record.get("rawFinal"))
-
-                equiv_str = str(computed.get("equivalent") or "").strip().lower()
-                status_str = str(record.get("status") or "").strip().lower()
-                is_credited = status_str == "credited" or equiv_str == "credited"
-                average = (prelim + pre + mid + fin) / 4 if not is_credited else 100.0
-                
-                if is_credited or average >= 75:
+                evaluated = evaluate_grade_record(record)
+                subj_code = evaluated["subjectCode"]
+                if evaluated["status"] in ("passed", "credited", "completed"):
                     passed_subjects.add(subj_code)
-                else:
+                elif evaluated["status"] in ("failed", "inc"):
                     failed_subjects.add(subj_code)
 
         # Fix: Retake rule - passing a retake clears the prior failure
@@ -816,41 +1093,59 @@ async def get_draft_cart(student_id: str):
 @router.get("/settings")
 async def get_settings():
     try:
-        settings = await db.systemsettings.find_one({"systemName": "BTECH - IITI Pre-Admission System"})
-        if not settings:
-            return {"activeSemesterShort": "1st", "activeTermString": "1st Semester 2026 - 2027"}
-
-        raw_semester = settings.get("semester", "1st Semester")
-        active_semester_short = raw_semester.split(" ")[0]
-        
-        raw_year = settings.get("schoolYear", "2026-2027")
-        spaced_year = raw_year.replace("-", " - ")
-        active_term_string = f"{raw_semester} {spaced_year}"
-
-        return {
-            **serialize_mongo_doc(settings),
-            "activeSemesterShort": active_semester_short,
-            "activeTermString": active_term_string
-        }
-    
+        return await get_global_academic_term()
     except Exception as e:
         raise HTTPException(status_code=500, detail="Failed to fetch system settings.")
 
 @router.post("/settings/update")
 async def update_settings(payload: dict = Body(...)):
     try:
-        active_sem_short = payload.get("activeSemesterShort")
-        active_term_string = payload.get("activeTermString")
-        
-        updated_settings = await db.systemsettings.find_one_and_update(
-            {"setting_id": "GLOBAL_CONFIG"},
-            {"$set": {"activeSemesterShort": active_sem_short, "activeTermString": active_term_string}},
+        academic_year = str(payload.get("academicYear") or payload.get("schoolYear") or "").strip()
+        semester = str(payload.get("semester") or "").strip()
+
+        ay_match = re.fullmatch(r"(\d{4})-(\d{4})", academic_year)
+        if not ay_match or int(ay_match.group(2)) != int(ay_match.group(1)) + 1:
+            raise HTTPException(
+                status_code=400,
+                detail="Invalid academicYear format. Expected consecutive YYYY-YYYY (e.g. 2026-2027)."
+            )
+
+        sem_short = extract_short_semester(payload.get("semesterShort") or payload.get("activeSemesterShort") or semester)
+        if sem_short not in ("1st", "2nd"):
+            raise HTTPException(
+                status_code=400,
+                detail="Semester must be 1st Semester or 2nd Semester. Summer Term is not supported yet."
+            )
+        normalized_semester = "1st Semester" if sem_short == "1st" else "2nd Semester"
+
+        ay_short = f"{ay_match.group(1)[-2:]}-{ay_match.group(2)[-2:]}"
+        active_term_str = f"{normalized_semester} {academic_year.replace('-', ' - ')}"
+
+        now = datetime.now(timezone.utc)
+        update_doc = {
+            "settingKey": "academic_term",
+            "academicYear": academic_year,
+            "semester": normalized_semester,
+            "semesterShort": sem_short,
+            "activeSemesterShort": sem_short,
+            "academicYearShort": ay_short,
+            "activeTermString": active_term_str,
+            "updatedAt": now,
+            "updatedBy": str(payload.get("updatedBy") or "Super Admin")
+        }
+
+        updated = await db.globalsettings.find_one_and_update(
+            {"_id": "GLOBAL_ACADEMIC_TERM"},
+            {"$set": update_doc},
             upsert=True,
             return_document=ReturnDocument.AFTER
         )
-        return {"message": "Settings saved to database!", "data": serialize_mongo_doc(updated_settings)}
+
+        return {"message": "Global academic term saved successfully!", "data": serialize_mongo_doc(updated)}
+    except HTTPException:
+        raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail="Failed to update settings.")
+        raise HTTPException(status_code=500, detail=f"Failed to update settings: {str(e)}")
 
 @router.get("/rooms")
 async def get_rooms():
@@ -875,9 +1170,7 @@ async def auto_slot(payload: dict = Body(...)):
         if not section_name or not semester or (not lec_hours and not lab_hours and not duration_hours):
             raise HTTPException(status_code=400, detail="Missing required parameters for auto-slotting.")
 
-        sem_parts = semester.split(" Semester ")
-        db_semester = sem_parts[0] if sem_parts else ""
-        db_academic_year = sem_parts[1].replace(" ", "") if len(sem_parts) > 1 else ""
+        db_semester, db_academic_year = parse_offered_term(semester)
 
         all_schedules = await db.schedules.find({"semester": db_semester, "academicYear": db_academic_year}).to_list(None)
         
@@ -1371,9 +1664,9 @@ async def update_schedule_request(id: str, payload: dict = Body(...)):
 async def get_student_grades_bridge(student_id: str):
     try:
         # 1. Locate the Student or Applicant
-        student = await db.students.find_one({"$or": [{"studentNumber": student_id}, {"student_id": student_id}]})
+        variants = get_applicant_id_variants(student_id)
+        student = await db.students.find_one({"$or": [{"studentNumber": student_id}, {"student_id": student_id}, {"applicantId": {"$in": variants}}]})
         if not student:
-            variants = get_applicant_id_variants(student_id)
             student = await db.applicants.find_one({"$or": [{"applicantId": v} for v in variants]})
             if not student:
                 return {"success": False, "message": "Student not found"}
@@ -1384,7 +1677,7 @@ async def get_student_grades_bridge(student_id: str):
             student["section"] = student.get("section", "A")
         else:
             student["name"] = f"{student.get('firstName', '')} {student.get('lastName', '')}".strip()
-            student["number"] = student.get("studentNumber") or student.get("student_id")
+            student["number"] = student.get("studentNumber") or student.get("student_id") or student.get("applicantId")
 
         # 2. Fetch Grades
         id_variants = set(get_applicant_id_variants(student_id) + [student_id])
@@ -1412,33 +1705,18 @@ async def get_student_grades_bridge(student_id: str):
             
             # Handle Real Schema & Synthetic Transferee Schema
             if record.get("section_id") or record.get("section"):
-                parts = str(record.get("section_id") or "").split("-")
-                subject_code = str(record.get("subjectCode") or record.get("subject_code") or (parts[-1] if parts else "")).upper()
-                
-                computed = record.get("computedGrades") or {}
-                raw_snaps = record.get("rawSnapshots") or {}
-                
-                prelim = safe_float(computed.get("prelim") or raw_snaps.get("prelim") or record.get("prelim"))
-                mid = safe_float(computed.get("raw_midterm") or computed.get("midterm") or raw_snaps.get("midterm") or record.get("rawMid"))
-                pre = safe_float(computed.get("raw_prefinal") or computed.get("prefinal") or raw_snaps.get("prefinal") or record.get("rawPre"))
-                fin = safe_float(computed.get("raw_final") or computed.get("final") or raw_snaps.get("final") or record.get("rawFinal"))
-                
-                equiv_str = str(computed.get("equivalent") or "").strip().lower()
-                status_str = str(record.get("status") or "").strip().lower()
-                
-                is_credited = status_str == "credited" or equiv_str == "credited"
-                average = (prelim + pre + mid + fin) / 4 if not is_credited else 100.0
-                
+                evaluated = evaluate_grade_record(record)
                 flat_grades.append({
-                    "code": subject_code,
-                    "title": record.get("subjectTitle") or subject_code,
-                    "prelim": "Credited" if is_credited else prelim,
-                    "midterm": "Credited" if is_credited else mid,
-                    "preFinal": "Credited" if is_credited else pre,
-                    "final": "Credited" if is_credited else fin,
-                    "finalGrade": "Credited" if is_credited else round(average, 2),
-                    "semester": record.get("semester") or "1st",
-                    "schoolYear": record.get("academic_year") or record.get("schoolYear") or "2025-2026"
+                    "code": evaluated["subjectCode"],
+                    "title": record.get("subjectTitle") or evaluated["subjectCode"],
+                    "prelim": evaluated["prelim"],
+                    "midterm": evaluated["midterm"],
+                    "preFinal": evaluated["preFinal"],
+                    "final": evaluated["final"],
+                    "finalGrade": evaluated["finalGrade"],
+                    "status": evaluated["status"],
+                    "semester": evaluated["semester"],
+                    "schoolYear": evaluated["schoolYear"]
                 })
 
         # 3. Return the exact JSON structure viewGrade.jsx expects

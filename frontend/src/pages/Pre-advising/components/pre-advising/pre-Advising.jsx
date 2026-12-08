@@ -11,7 +11,8 @@ let subjectsData = [];
 let sectionsData = [];
 
 // DATA HELPERS
-let ACTIVE_SEMESTER_SHORT = ""; 
+let ACTIVE_SEMESTER_SHORT = "";
+let ACTIVE_ACADEMIC_YEAR = "2026-2027";
 let ACTIVE_TERM_STRING = "";
 
 const parseTimeStringToMinutes = (timeStr) => {
@@ -110,35 +111,93 @@ const isBSITCurriculumEligibleSubject = (subjectCode, subjectTitle) => {
   return curriculumKeywords.some(keyword => code.includes(keyword) || title.includes(keyword));
 };
 
+const parseProgramYearSection = (fullSection, fallbackYear = "1", fallbackSection = "A") => {
+  if (!fullSection) {
+    return { program: "BSIT", year: String(fallbackYear || "1"), section: String(fallbackSection || "A") };
+  }
+  const [prog, ys = ""] = String(fullSection).split("-");
+  const match = ys.match(/^(\d+)(.*)$/);
+  return {
+    program: prog || "BSIT",
+    year: match ? match[1] : String(fallbackYear || "1"),
+    section: match && match[2] ? match[2] : (ys ? ys.substring(1) : String(fallbackSection || "A")),
+  };
+};
+
+const buildDeterministicAdvisingId = (studentNumber) => {
+  const safeAy = (ACTIVE_ACADEMIC_YEAR || "2026-2027").trim();
+  const safeSem = (ACTIVE_SEMESTER_SHORT || "1st").trim();
+  return `ADV-${studentNumber}-${safeAy}-${safeSem}`;
+};
+
 // MODAL 1: BATCH AUTO-ADVISE
-const BatchConfirmModal = ({ show, onCancel, onConfirm, regularCount }) => {
+const BatchConfirmModal = ({ show, onCancel, onConfirm, readyCount, skippedCount = 0, skippedSections = [], isSubmitting = false }) => {
   if (!show) return null;
-  
+  const hasReady = readyCount > 0;
+  const hasSkipped = skippedSections.length > 0;
+
   return (
-    <div className="fixed inset-0 bg-black/40 backdrop-blur-xs flex items-center justify-center z-[70] font-RB p-4">
-      <div className="bg-white w-full max-w-[450px] rounded-2xl shadow-xl flex flex-col overflow-hidden border border-slate-100">
+    <div className="fixed inset-0 bg-black/40 backdrop-blur-xs flex items-center justify-center z-[110] font-RB p-4">
+      <div className="bg-white w-full max-w-[480px] rounded-2xl shadow-xl flex flex-col overflow-hidden border border-slate-100">
         <div className="p-6 border-b border-slate-100 flex justify-between items-center bg-slate-50">
           <div>
             <h2 className="text-base font-bold text-[#1C6100]">Batch Auto-Advise</h2>
           </div>
-          <button onClick={onCancel} className="p-2 text-slate-400 hover:text-slate-600 rounded-lg hover:bg-slate-200/50 transition cursor-pointer">
+          <button onClick={onCancel} disabled={isSubmitting} className="p-2 text-slate-400 hover:text-slate-600 rounded-lg hover:bg-slate-200/50 transition cursor-pointer disabled:opacity-50">
             <X size={18} />
           </button>
         </div>
-        
-        <div className="p-8 flex flex-col items-center text-center">
-          <div className="flex items-center justify-center w-14 h-14 rounded-full bg-emerald-50 text-[#1C6100] mb-5 border border-emerald-100 shadow-sm">
-            <RefreshCw size={28} />
+
+        <div className="p-7 flex flex-col items-center text-center">
+          <div className={`flex items-center justify-center w-14 h-14 rounded-full mb-4 border shadow-sm ${hasReady ? "bg-emerald-50 text-[#1C6100] border-emerald-100" : "bg-amber-50 text-amber-600 border-amber-200"}`}>
+            {hasReady ? <RefreshCw size={26} /> : <AlertCircle size={26} />}
           </div>
-          <h3 className="text-xl font-bold text-slate-800 mb-2">Process {regularCount} Students?</h3>
-          <p className="text-sm text-slate-500 leading-relaxed max-w-[320px]">
-            This will automatically assign the default block schedule and approve all <strong className="text-slate-800">Regular</strong> students currently pending.
+          <h3 className="text-xl font-bold text-slate-800 mb-2">
+            {hasReady
+              ? `Advise ${readyCount} Regular ${readyCount === 1 ? "Student" : "Students"}?`
+              : "No Sections Have a Schedule Yet"}
+          </h3>
+          <p className="text-sm text-slate-500 leading-relaxed max-w-[360px]">
+            {hasReady
+              ? <>This will assign the block schedule and approve <strong className="text-slate-800">{readyCount}</strong> pending <strong className="text-slate-800">Regular</strong> {readyCount === 1 ? "student" : "students"} whose section already has a schedule.</>
+              : "None of the pending Regular students belong to a section with an active schedule for this term. Create section schedules first before running batch advising."}
           </p>
+
+          {hasSkipped && (
+            <div className="mt-5 w-full rounded-xl border border-amber-200 bg-amber-50/80 p-4 text-left">
+              <div className="flex items-start gap-2.5">
+                <AlertCircle size={17} className="text-amber-600 shrink-0 mt-0.5" />
+                <div className="flex-1 min-w-0">
+                  <p className="text-xs font-bold text-amber-900">
+                    Sections without a schedule will be skipped ({skippedCount} {skippedCount === 1 ? "student" : "students"})
+                  </p>
+                  <div className="mt-2 max-h-32 overflow-y-auto space-y-1 pr-1">
+                    {skippedSections.map((item) => (
+                      <div key={item.section} className="flex items-center justify-between text-xs bg-white/80 border border-amber-200/70 rounded-lg px-2.5 py-1.5">
+                        <span className="font-bold text-amber-950">{item.section}</span>
+                        <span className="text-amber-800">{item.count} {item.count === 1 ? "student" : "students"}</span>
+                      </div>
+                    ))}
+                  </div>
+                  <p className="mt-2 text-[11px] text-amber-800 leading-snug">
+                    These students will stay pending until a schedule is created for their section.
+                  </p>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
-        
-        <div className="p-6 border-t border-slate-100 bg-slate-50 flex gap-3 justify-end">
-          <button onClick={onCancel} className="px-5 py-2.5 bg-slate-200 text-slate-700 rounded-xl font-semibold text-sm hover:bg-slate-300 transition cursor-pointer">Cancel</button>
-          <button onClick={onConfirm} className="px-5 py-2.5 bg-[#1C6100] text-white rounded-xl font-semibold text-sm hover:bg-[#154900] transition shadow-sm cursor-pointer">Confirm Batch Process</button>
+
+        <div className="p-5 border-t border-slate-100 bg-slate-50 flex gap-3 justify-end">
+          <button onClick={onCancel} disabled={isSubmitting} className="px-5 py-2.5 bg-slate-200 text-slate-700 rounded-xl font-semibold text-sm hover:bg-slate-300 transition cursor-pointer disabled:opacity-50">Cancel</button>
+          <button
+            onClick={onConfirm}
+            disabled={!hasReady || isSubmitting}
+            className="px-5 py-2.5 bg-[#1C6100] text-white rounded-xl font-semibold text-sm hover:bg-[#154900] transition shadow-sm cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
+          >
+            {isSubmitting && <RefreshCw size={15} className="animate-spin" />}
+            {isSubmitting ? "Processing..." : "Confirm Batch Process"}
+          </button>
         </div>
       </div>
     </div>
@@ -146,23 +205,51 @@ const BatchConfirmModal = ({ show, onCancel, onConfirm, regularCount }) => {
 };
 
 // MODAL 2: BATCH SUCCESS
-const BatchSuccessModal = ({ show, count, onClose }) => {
+const BatchSuccessModal = ({ show, result, onClose }) => {
   if (!show) return null;
-  
+  const advisedCount = result?.advisedCount ?? 0;
+  const skippedCount = result?.skippedCount ?? 0;
+  const skippedSections = result?.skippedSections ?? [];
+  const hasSkipped = skippedSections.length > 0;
+
   return (
-    <div className="fixed inset-0 bg-black/40 backdrop-blur-xs flex items-center justify-center z-[70] font-RB p-4">
-      <div className="bg-white w-full max-w-[400px] rounded-2xl shadow-xl flex flex-col overflow-hidden border border-slate-100">
-        <div className="p-8 flex flex-col items-center text-center">
-          <div className="flex items-center justify-center w-16 h-16 rounded-full bg-emerald-50 text-[#1C6100] mb-5 border border-emerald-100 shadow-sm">
+    <div className="fixed inset-0 bg-black/40 backdrop-blur-xs flex items-center justify-center z-[110] font-RB p-4">
+      <div className="bg-white w-full max-w-[460px] rounded-2xl shadow-xl flex flex-col overflow-hidden border border-slate-100">
+        <div className="p-7 flex flex-col items-center text-center">
+          <div className="flex items-center justify-center w-16 h-16 rounded-full bg-emerald-50 text-[#1C6100] mb-4 border border-emerald-100 shadow-sm">
             <CheckCircle2 size={32} />
           </div>
-          <h3 className="text-xl font-bold text-slate-800 mb-2">Batch Complete!</h3>
+          <h3 className="text-xl font-bold text-slate-800 mb-2">Batch Complete</h3>
           <p className="text-sm text-slate-500 leading-relaxed">
-            Successfully auto-advised <strong className="text-slate-800">{count}</strong> regular students. Their records have been safely stored in the database.
+            Auto-advised <strong className="text-slate-800">{advisedCount}</strong> regular {advisedCount === 1 ? "student" : "students"}. Their records have been saved.
           </p>
+
+          {hasSkipped && (
+            <div className="mt-5 w-full rounded-xl border border-amber-200 bg-amber-50/80 p-4 text-left">
+              <div className="flex items-start gap-2.5">
+                <AlertCircle size={17} className="text-amber-600 shrink-0 mt-0.5" />
+                <div className="flex-1 min-w-0">
+                  <p className="text-xs font-bold text-amber-900">
+                    {skippedCount} {skippedCount === 1 ? "student was" : "students were"} skipped (no schedule yet)
+                  </p>
+                  <div className="mt-2 max-h-36 overflow-y-auto space-y-1 pr-1">
+                    {skippedSections.map((item) => (
+                      <div key={item.section} className="flex items-center justify-between text-xs bg-white/80 border border-amber-200/70 rounded-lg px-2.5 py-1.5">
+                        <span className="font-bold text-amber-950">{item.section}</span>
+                        <span className="text-amber-800">{item.count} {item.count === 1 ? "student" : "students"}</span>
+                      </div>
+                    ))}
+                  </div>
+                  <p className="mt-2 text-[11px] text-amber-800 leading-snug">
+                    These sections do not have a schedule for this term yet, so their students remain pending.
+                  </p>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
-        
-        <div className="p-6 border-t border-slate-100 bg-slate-50 flex justify-center">
+
+        <div className="p-5 border-t border-slate-100 bg-slate-50 flex justify-center">
           <button onClick={onClose} className="w-full px-5 py-2.5 bg-[#1C6100] text-white rounded-xl font-semibold text-sm hover:bg-[#154900] transition shadow-sm cursor-pointer">
             Continue
           </button>
@@ -614,10 +701,12 @@ const TransfereeModal = ({ show, studentContext, onCancel, onSuccess }) => {
 };
 
 
-// SUB-COMPONENT: DIRECTORY VIEW 
+// SUB-COMPONENT: DIRECTORY VIEW
 const DirectoryView = ({ setYearContext, setCurrentView }) => {
   const [showBatchModal, setShowBatchModal] = useState(false);
   const [showSuccessModal, setShowSuccessModal] = useState(false);
+  const [isBatchSubmitting, setIsBatchSubmitting] = useState(false);
+  const [batchResult, setBatchResult] = useState({ advisedCount: 0, skippedCount: 0, skippedSections: [] });
 
   const directoryCounts = useMemo(() => {
     const counts = { "1st Year": 0, "2nd Year": 0, "3rd Year": 0, "4th Year": 0, "Irregular": 0, "TotalRegular": 0 };
@@ -647,70 +736,113 @@ const DirectoryView = ({ setYearContext, setCurrentView }) => {
     { year_level: "irregular", name: "Irregular Students", student_count: directoryCounts["Irregular"] },
   ];
 
-  const handleBatchConfirm = async () => {
-    const regularStudents = studentsData.filter(s => {
-      const eStatus = (s.enrollmentStatus || "pending").toLowerCase();
-      const statusStr = (s.status || "").toLowerCase();
-      return eStatus === "pending" && (statusStr === "regular" || statusStr === "block");
-    });
-    
-    try {
-      const payloads = regularStudents.map(student => {
-        const fullSection = getFullSection(student);
-        const blockSubjects = getBlockSchedule(fullSection);
-        
-        const formattedAdvisedSubjects = blockSubjects.map(item => {
-          let tProgram = "BSIT", tYear = "", tSec = "";
-          if (item.targetSection) {
-            const [prog, ys] = item.targetSection.split("-");
-            tProgram = prog || "BSIT";
-            tYear = ys ? ys.charAt(0) : "";
-            tSec = ys ? ys.charAt(1) : "";
-          }
+  const batchSummary = useMemo(() => {
+    const readyStudents = [];
+    const skippedBySection = {};
+    let skippedCount = 0;
 
+    studentsData.forEach(student => {
+      const eStatus = (student.enrollmentStatus || "pending").toLowerCase();
+      const statusStr = (student.status || "").toLowerCase();
+      if (eStatus !== "pending" || (statusStr !== "regular" && statusStr !== "block")) return;
+
+      const fullSection = getFullSection(student);
+      const blockSubjects = getBlockSchedule(fullSection);
+      if (blockSubjects.length > 0) {
+        readyStudents.push({ student, fullSection, blockSubjects });
+      } else {
+        skippedCount += 1;
+        skippedBySection[fullSection] = (skippedBySection[fullSection] || 0) + 1;
+      }
+    });
+
+    const skippedSections = Object.entries(skippedBySection)
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([section, count]) => ({ section, count }));
+
+    return {
+      readyStudents,
+      readyCount: readyStudents.length,
+      skippedCount,
+      skippedSections,
+    };
+  }, []);
+
+  const handleBatchConfirm = async () => {
+    if (batchSummary.readyCount === 0 || isBatchSubmitting) return;
+    setIsBatchSubmitting(true);
+
+    try {
+      const payloads = batchSummary.readyStudents.map(({ student, fullSection, blockSubjects }) => {
+        const formattedAdvisedSubjects = blockSubjects.map(item => {
+          const parsedTarget = parseProgramYearSection(item.targetSection, student.year || "1", student.section || "A");
           return {
             subjectId: item.subjectCode,
-            targetProgram: tProgram,
-            targetYear: tYear,
-            targetSection: tSec,
+            targetProgram: parsedTarget.program,
+            targetYear: parsedTarget.year,
+            targetSection: parsedTarget.section,
             targetSemester: ACTIVE_SEMESTER_SHORT,
             droppedSubjectId: null
           };
         });
 
-        const fullSec = getFullSection(student);
-        const [prog, ys] = fullSec.split("-");
+        const parsedStudentSec = parseProgramYearSection(fullSection, student.year || "1", student.section || "A");
 
         return {
-          advisingId: `ADV-${student.studentNumber}-${Math.floor(1000 + Math.random() * 9000)}`,
+          advisingId: buildDeterministicAdvisingId(student.studentNumber),
           applicantID: student.studentNumber,
           isApplicant: student.isApplicant || false,
           enrollmentStatus: "advised",
           status: "regular",
-          termId: `TERM-${ACTIVE_SEMESTER_SHORT.toUpperCase()}-2026`,
-          year: ys ? ys.charAt(0) : (student.year || "1"),
-          section: ys ? ys.substring(1) : (student.section || "A"),
+          termId: `TERM-${ACTIVE_SEMESTER_SHORT.toUpperCase()}-${(ACTIVE_ACADEMIC_YEAR || "2026-2027").split("-")[0]}`,
+          academicYear: ACTIVE_ACADEMIC_YEAR,
+          year: parsedStudentSec.year,
+          section: parsedStudentSec.section,
+          fullSection,
           semester: ACTIVE_SEMESTER_SHORT,
-          advisedSubjects: formattedAdvisedSubjects 
+          advisedSubjects: formattedAdvisedSubjects
         };
       });
-      
+
       const res = await fetch(`${PRE_ADVISING_API}/advising/batch-save`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ students: payloads })
       });
 
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        const errorData = await res.json().catch(() => ({}));
-        throw new Error(errorData.detail || errorData.error || "Failed to execute batch save.");
+        throw new Error(data.detail || data.error || "Failed to execute batch save.");
       }
-      
+
+      const mergedSkippedMap = {};
+      batchSummary.skippedSections.forEach(({ section, count }) => {
+        mergedSkippedMap[section] = (mergedSkippedMap[section] || 0) + count;
+      });
+      if (Array.isArray(data.skippedSections)) {
+        data.skippedSections.forEach(({ section, count }) => {
+          if (section && count) {
+            mergedSkippedMap[section] = (mergedSkippedMap[section] || 0) + count;
+          }
+        });
+      }
+      const mergedSkippedSections = Object.entries(mergedSkippedMap)
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([section, count]) => ({ section, count }));
+      const mergedSkippedCount = mergedSkippedSections.reduce((sum, item) => sum + item.count, 0);
+
+      setBatchResult({
+        advisedCount: typeof data.advisedCount === "number" ? data.advisedCount : payloads.length,
+        skippedCount: mergedSkippedCount,
+        skippedSections: mergedSkippedSections,
+      });
       setShowBatchModal(false);
       setShowSuccessModal(true);
     } catch (error) {
       console.error("Batch processing failed:", error);
       alert(`Error processing batch advising: ${error.message || "Check terminal for details."}`);
+    } finally {
+      setIsBatchSubmitting(false);
     }
   };
 
@@ -768,19 +900,22 @@ const DirectoryView = ({ setYearContext, setCurrentView }) => {
         </div>
       </div>
       
-      <BatchConfirmModal 
+      <BatchConfirmModal
         show={showBatchModal}
-        regularCount={directoryCounts["TotalRegular"]}
+        readyCount={batchSummary.readyCount}
+        skippedCount={batchSummary.skippedCount}
+        skippedSections={batchSummary.skippedSections}
+        isSubmitting={isBatchSubmitting}
         onCancel={() => setShowBatchModal(false)}
         onConfirm={handleBatchConfirm}
       />
 
       <BatchSuccessModal
         show={showSuccessModal}
-        count={directoryCounts["TotalRegular"]}
+        result={batchResult}
         onClose={() => {
           setShowSuccessModal(false);
-          window.location.reload(); 
+          window.location.reload();
         }}
       />
     </div>
@@ -1143,36 +1278,31 @@ const StudentSubjectsView = ({ yearContext, studentContext, setStudentContext, s
     const safeAcademicStatus = (rawStatus === "block" || rawStatus === "regular") ? "regular" : "irregular";
 
     const fullSec = getFullSection(studentContext);
-    const [prog, ys] = fullSec.split("-");
+    const parsedStudentSec = parseProgramYearSection(fullSec, studentContext?.year || "1", studentContext?.section || "A");
 
     const payload = {
-      advisingId: `ADV-${studentContext?.studentNumber}-${Math.floor(1000 + Math.random() * 9000)}`,
-      applicantID: studentContext?.studentNumber, 
+      advisingId: buildDeterministicAdvisingId(studentContext?.studentNumber),
+      applicantID: studentContext?.studentNumber,
       enrollmentStatus: "advised",
       status: safeAcademicStatus,
-      termId: `TERM-${ACTIVE_SEMESTER_SHORT.toUpperCase()}-2026`,
-      year: ys ? ys.charAt(0) : (studentContext?.year || "1"),
-      section: ys ? ys.substring(1) : (studentContext?.section || "A"),
+      termId: `TERM-${ACTIVE_SEMESTER_SHORT.toUpperCase()}-${(ACTIVE_ACADEMIC_YEAR || "2026-2027").split("-")[0]}`,
+      academicYear: ACTIVE_ACADEMIC_YEAR,
+      year: parsedStudentSec.year,
+      section: parsedStudentSec.section,
       semester: ACTIVE_SEMESTER_SHORT,
       isApplicant: studentContext?.isApplicant || false,
       ...( !isRegular && { totalUnitsApproved: totalUnits } ),
       advisedSubjects: validSubjects.map(item => {
-        let tProgram = "BSIT", tYear = "", tSec = "";
-        if (item.targetSection) {
-          const [prog, ys] = item.targetSection.split("-");
-          tProgram = prog || "BSIT";
-          tYear = ys ? ys.charAt(0) : "";
-          tSec = ys ? ys.charAt(1) : "";
-        }
+        const parsedTarget = parseProgramYearSection(item.targetSection, parsedStudentSec.year, parsedStudentSec.section);
 
         const subjectPayload = {
           subjectId: item.subjectCode,
-          targetProgram: tProgram,
-          targetYear: tYear,
-          targetSection: tSec,
+          targetProgram: parsedTarget.program,
+          targetYear: parsedTarget.year,
+          targetSection: parsedTarget.section,
           targetSemester: ACTIVE_SEMESTER_SHORT
         };
-        
+
         if (item.replacedSubject) {
           subjectPayload.droppedSubjectId = item.replacedSubject;
         }
@@ -1530,6 +1660,7 @@ const StudentSubjectsView = ({ yearContext, studentContext, setStudentContext, s
             <div className="p-8 overflow-y-auto flex-1 bg-gray-50 flex justify-center">
               <CorPreview 
                 student={studentContext} 
+                academicYear={getAcademicYearShort(studentContext?.schoolYear || ACTIVE_ACADEMIC_YEAR)}
                 subjects={visibleList.map(item => {
                   const subjInfo = subjectsData.find(s => s.subjectCode === item.subjectCode);
                   const schedule = item.targetSection ? getScheduleDetails(item.subjectCode, item.targetSection) : [];
@@ -1607,8 +1738,9 @@ export default function PreAdvising() {
       const safeSubjects = Array.isArray(subjects) ? subjects : [];
       const safeExternal = Array.isArray(externalSchedules) ? externalSchedules : [];
       
-      ACTIVE_SEMESTER_SHORT = settings.activeSemesterShort || "1st"; 
-      ACTIVE_TERM_STRING = settings.activeTermString || "1st Semester 2025-2026";
+      ACTIVE_SEMESTER_SHORT = settings.activeSemesterShort || settings.semesterShort || "1st";
+      ACTIVE_ACADEMIC_YEAR = settings.academicYear || settings.schoolYear || "2026-2027";
+      ACTIVE_TERM_STRING = settings.activeTermString || "1st Semester 2026 - 2027";
       
       sectionsData.length = 0;
       sectionsData.push(...safeSchedules);
