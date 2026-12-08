@@ -156,12 +156,13 @@ def make_irregular_room(state):
     if required == 0:
         state['_irregularCapacityAdjusted'] = False
         return True
+    block_count = number(state.get('blockCount'))
     block_capacity = number(state.get('blockCapacity'))
-    if block_capacity < required:
-        return False
-    state['blockCapacity'] = block_capacity - required
-    state['irregularCapacity'] = irregular_capacity + required
-    state['totalCapacity'] = number(state.get('totalCapacity')) or block_capacity + irregular_capacity
+    borrowable = max(0, block_capacity - block_count)
+    borrowed = min(borrowable, required)
+    state['blockCapacity'] = number(round(block_capacity - borrowed, 6))
+    state['irregularCapacity'] = number(round(irregular_capacity + required, 6))
+    state['totalCapacity'] = number(round(state['blockCapacity'] + state['irregularCapacity'], 6))
     state['_irregularCapacityAdjusted'] = True
     return True
 
