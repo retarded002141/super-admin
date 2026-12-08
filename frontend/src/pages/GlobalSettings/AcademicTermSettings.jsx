@@ -76,7 +76,7 @@ export default function AcademicTermSettings() {
       id: "Summer Term",
       label: "Summer Term",
       short: "Summer",
-      desc: "Mid-year term (disabled until Enrollment supports Summer)",
+      desc: "Mid-year term (disabled until Summer is supported)",
       badge: "Unavailable",
       disabled: true
     }
