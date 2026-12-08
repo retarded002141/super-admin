@@ -114,8 +114,6 @@ def enroll(request: Request, body: dict = Body(...)):
         applicant = find_applicant(store, requested)
         require(applicant is not None, 'Applicant not found', 404)
         student_number = applicant_identifier(applicant) or text(requested)
-        if store['students'].find_one({'applicantId': student_number}):
-            fail(409, 'Enrollment blocked: Applicant ID already exists', blockReason='student_exists', applicantId=student_number)
         groups = SectionGroups(store)
         found = {'applicant': applicant, 'studentNumber': student_number, 'isAdvisingRecord': False, 'requestedID': requested}
         plan = plan_enrollment(store, found, groups, direct=True)

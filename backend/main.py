@@ -118,12 +118,56 @@ app.mount("/uploads", StaticFiles(directory="uploads"), name="uploads")
 async def duplicate_key_handler(request, error):
     return respond({'message': 'A record with this unique identifier already exists', 'blockReason': 'duplicate_key'}, 409)
 
+
+def ensure_student_number_index():
+    students = store['students']
+    key = [('studentNumber', 1)]
+    partial_filter = {'studentNumber': {'$type': 'string', '$gt': ''}}
+    indexes = students.index_information()
+    has_expected_index = any(
+        spec.get('key') == key
+        and spec.get('unique')
+        and spec.get('partialFilterExpression') == partial_filter
+        for spec in indexes.values()
+    )
+    if has_expected_index:
+        for name, spec in indexes.items():
+            if spec.get('key') == key and spec.get('unique') and spec.get('partialFilterExpression') != partial_filter:
+                students.drop_index(name)
+        return
+
+    duplicates = list(students.aggregate([
+        {'$match': {'studentNumber': {'$type': 'string', '$gt': ''}}},
+        {'$group': {'_id': '$studentNumber', 'count': {'$sum': 1}}},
+        {'$match': {'count': {'$gt': 1}}},
+        {'$limit': 1},
+    ]))
+    if duplicates:
+        raise RuntimeError('Cannot create the student number index while duplicate non-empty student numbers exist')
+
+    for name, spec in indexes.items():
+        if spec.get('key') == key and spec.get('unique') and spec.get('partialFilterExpression') != partial_filter:
+            students.drop_index(name)
+
+    index_name = 'studentNumber_nonempty_unique'
+    suffix = 1
+    while index_name in indexes:
+        suffix += 1
+        index_name = f'studentNumber_nonempty_unique_{suffix}'
+    students.create_index(
+        'studentNumber',
+        unique=True,
+        name=index_name,
+        partialFilterExpression=partial_filter,
+    )
+
+
 @app.on_event("startup")
 async def startup_event():
     await ping_db()
+    ensure_student_number_index()
     start_cron()
     try:
-        store['students'].create_index('studentNumber', unique=True, name='studentNumber_1')
         store['sections'].create_index([('year', 1), ('section', 1), ('semester', 1)], unique=True, name='year_1_section_1_semester_1')
     except Exception as e:
         print(f"[INFO] Enrollment index notice: {e}")

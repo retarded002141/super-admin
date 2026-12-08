@@ -543,9 +543,11 @@ function Dashboard() {
             blocked.forEach((item) => {
                 let blockReason = "Enrollment blocked";
                 if (item.reason === "student_exists") {
-                    blockReason = `Student number ${item.studentNumber ?? ""} already exists`;
+                    blockReason = "Applicant appears more than once in this enrollment batch";
                 } else if (item.reason === "internal_error") {
                     blockReason = item.error || "Internal server error";
+                } else if (item.message) {
+                    blockReason = item.message;
                 } else if (item.reason) {
                     blockReason = String(item.reason);
                 }
@@ -837,7 +839,7 @@ function Dashboard() {
                                                 >
                                                     <div className="flex items-center justify-between">
                                                         <p className="text-sm font-semibold text-red-700">
-                                                            {previewData.blocked.length} applicant(s) blocked (student number already exists)
+                                                            {previewData.blocked.length} applicant(s) could not be enrolled
                                                         </p>
                                                         <button
                                                             type="button"
@@ -856,6 +858,7 @@ function Dashboard() {
                                                                     <tr>
                                                                         <th className="px-4 py-2.5 text-left font-semibold">Applicant ID</th>
                                                                         <th className="px-4 py-2.5 text-left font-semibold">Name</th>
+                                                                        <th className="px-4 py-2.5 text-left font-semibold">Reason</th>
                                                                     </tr>
                                                                 </thead>
                                                                 <tbody className="divide-y divide-red-100">
@@ -863,6 +866,11 @@ function Dashboard() {
                                                                         <tr key={item.applicantID || idx} className="hover:bg-red-100/50">
                                                                             <td className="px-4 py-2.5 font-medium text-red-900">{item.applicantID}</td>
                                                                             <td className="px-4 py-2.5 text-red-800">{item.applicant_name}</td>
+                                                                            <td className="px-4 py-2.5 text-red-800">
+                                                                                {item.reason === "student_exists"
+                                                                                    ? "Applicant appears more than once in this batch"
+                                                                                    : item.message || item.reason || "Unable to enroll"}
+                                                                            </td>
                                                                         </tr>
                                                                     ))}
                                                                 </tbody>

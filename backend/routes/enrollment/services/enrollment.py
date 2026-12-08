@@ -310,7 +310,7 @@ def batch(store, payload, preview=False):
             continue
         number_ = found['studentNumber']
         common = {'applicantID': requested, 'applicant_name': person_name(found['applicant']), 'studentNumber': number_}
-        if number_ in seen_numbers or (not found['isAdvisingRecord'] and store['students'].find_one({'applicantId': number_})):
+        if number_ in seen_numbers:
             results['blocked'].append({**common, 'reason': 'student_exists'})
             continue
         # A blocked plan must not reserve capacity for later applicants.
