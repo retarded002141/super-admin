@@ -28,6 +28,7 @@ import PAPreAdvising from './pages/Pre-Advising/components/pre-advising/pre-Advi
 import PASchedule from './pages/Pre-Advising/components/schedule/schedule';
 import PAReport from './pages/Pre-Advising/components/report/report';
 import PAExternalSchedules from './pages/Pre-Advising/components/schedule/externalschedules';
+import AcademicTermSettings from './pages/GlobalSettings/AcademicTermSettings';
 
 export default function App() {
   const [isAuthenticated, setIsAuthenticated] = useState(
@@ -71,6 +72,7 @@ export default function App() {
       case 'students-request': return 'Student Portal - Students Request';
       case 'pre-advising-dashboard': return 'Pre-Advising Dashboard';
       case 'pre-advising-roster': return 'Student Roster';
+      case 'academic-term-settings': return 'Academic Term Management';
       default: return 'Admin Portal';
     }
   };
@@ -86,8 +88,9 @@ export default function App() {
 
       <div style={{ flex: 1 }}>
         <Toaster position="top-right" />
-        {!['pre-advising-advising', 'pre-advising-schedule', 'pre-advising-report'].includes(activeTab) && <Header title={getTabTitle()} />}
-        <main style={{ marginLeft: '260px', padding: activeTab.startsWith('pre-admission') || activeTab.startsWith('pre-enrollment-') || activeTab.startsWith('pre-advising-') ? '0px' : '32px' }}>
+        {!['pre-advising-advising', 'pre-advising-schedule', 'pre-advising-report', 'academic-term-settings'].includes(activeTab) && <Header title={getTabTitle()} />}
+        <main style={{ marginLeft: '260px', padding: activeTab.startsWith('pre-admission') || activeTab.startsWith('pre-enrollment-') || activeTab.startsWith('pre-advising-') || activeTab === 'academic-term-settings' ? '0px' : '32px' }}>
+          {activeTab === 'academic-term-settings' && <AcademicTermSettings navigateToTab={navigateToTab} />}
           {activeTab === 'broadcast' && <Broadcast />}
           {activeTab === 'students-request' && <StudentsRequest />}
 

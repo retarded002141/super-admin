@@ -39,6 +39,7 @@ export default function Dashboard({ navigateToTab, navigationState }) {
   const [advisedStudentPreview, setAdvisedStudentPreview] = useState(null);
   const [advisingRecords, setAdvisingRecords] = useState([]);
   const [schedulesData, setSchedulesData] = useState([]);
+  const [activeAcademicYear, setActiveAcademicYear] = useState("2026-2027");
 
   const buildSemLabel = (grade) => {
     if (grade.semester === "Credited" || (grade.status || "").toLowerCase() === "credited") return "Credited";
@@ -133,19 +134,25 @@ export default function Dashboard({ navigateToTab, navigationState }) {
 
   const refreshDashboard = async () => {
     try {
-      const [studentsRes, subjectsRes, advisingRes, schedulesRes] = await Promise.all([
+      const [studentsRes, subjectsRes, advisingRes, schedulesRes, settingsRes] = await Promise.all([
         fetch(`${PRE_ADVISING_API}/students`),
         fetch(`${PRE_ADVISING_API}/subjects`),
         fetch(`${PRE_ADVISING_API}/advising`).catch(() => ({ ok: false })),
-        fetch(`${PRE_ADVISING_API}/schedules`).catch(() => ({ ok: false }))
+        fetch(`${PRE_ADVISING_API}/schedules`).catch(() => ({ ok: false })),
+        fetch(`${PRE_ADVISING_API}/settings`).catch(() => ({ ok: false }))
       ]);
 
       if (!studentsRes.ok || !subjectsRes.ok) throw new Error("Failed to fetch data");
-      
+
       const dbStudents = await studentsRes.json();
       const dbSubjects = await subjectsRes.json();
       const advisingData = advisingRes.ok ? await advisingRes.json() : [];
       const schedulesData = schedulesRes.ok ? await schedulesRes.json() : [];
+      const settingsRaw = settingsRes.ok ? await settingsRes.json() : {};
+      const settingsObj = Array.isArray(settingsRaw) ? (settingsRaw[0] || {}) : (settingsRaw || {});
+      if (settingsObj.academicYear || settingsObj.schoolYear) {
+        setActiveAcademicYear(settingsObj.academicYear || settingsObj.schoolYear);
+      }
 
       const total = dbStudents.length;
       const regular = dbStudents.filter(s => { const st = (s.status || "").toLowerCase(); return st === "regular" || st === "block"; }).length;
@@ -558,7 +565,7 @@ export default function Dashboard({ navigateToTab, navigationState }) {
                 return (
                   <CorPreview
                     student={{ ...advisedStudentPreview, status: "ADVISED" }}
-                    academicYear={getAcademicYearShort("2025-2026")}
+                    academicYear={getAcademicYearShort(advisedStudentPreview?.schoolYear || activeAcademicYear)}
                     subjects={previewSubjects}
                   />
                 );
