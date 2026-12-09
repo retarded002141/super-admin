@@ -479,8 +479,12 @@ function SectionList() {
   const openCapacityModal = (section = null) => {
     setCapacitySection(section);
     setCapacityValue(50);
-    setManualBlockCapacity("");
-    setManualIrregularCapacity("");
+    setManualBlockCapacity(
+      section ? String(Number(section.blockCapacity ?? section.regularCapacity ?? 45)) : ""
+    );
+    setManualIrregularCapacity(
+      section ? String(Number(section.irregularCapacity ?? 5)) : ""
+    );
     setManualMode(false);
     setManualError("");
     setApplyAutoSectioning(true);
