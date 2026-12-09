@@ -7,7 +7,7 @@ import SelectField from "../components/ui/SelectField";
 import ActionButton from "../components/ui/ActionButton";
 import ScheduleSummaryCard from "../components/ui/ScheduleSummaryCard";
 import ScheduleTable from "../components/ScheduleTable";
-import { fetchSchedulePageData, fetchScheduleConflicts, fetchScheduleRequests, findPendingRequestForSection, createScheduleRequest } from "../lib/scheduleRepository";
+import { fetchSchedulePageData, fetchScheduleConflicts, fetchScheduleRequests, findPendingRequestForSection, createScheduleRequest, normalizeActiveAcademicTerm } from "../lib/scheduleRepository";
 
 const EDITABLE_ROW_FIELDS = [
   "days",
@@ -101,18 +101,34 @@ function Schedules() {
       setPreview(data.preview ?? { section: "", semester: "", schoolYear: "" });
       setScheduleRequests(Array.isArray(requestsData) ? requestsData : []);
 
-      const firstRow = data.rows?.[0];
+      const scheduleRows = Array.isArray(data.rows) ? data.rows : [];
+      const firstRow = scheduleRows[0];
       const sectionOptions = Array.isArray(data.filters?.sections) ? data.filters.sections : [];
-      const firstRowSection = String(firstRow?.section ?? "");
 
-      // Default to the first dropdown option unless the first schedule row's
+      const initialSemester =
+        data.activeTerm?.semester ||
+        firstRow?.semester ||
+        data.filters?.semesters?.[0] ||
+        "";
+      const initialSchoolYear =
+        data.activeTerm?.schoolYear ||
+        firstRow?.schoolYear ||
+        data.filters?.schoolYears?.[0] ||
+        "";
+
+      const matchingTermRow = scheduleRows.find((row) => {
+        const semesterMatches = !initialSemester || String(row.semester ?? "").trim() === initialSemester;
+        const schoolYearMatches = !initialSchoolYear || String(row.schoolYear ?? "").trim() === initialSchoolYear;
+        return semesterMatches && schoolYearMatches;
+      });
+      const preferredSection = String((matchingTermRow ?? firstRow)?.section ?? "");
+
+      // Default to the first dropdown option unless the preferred schedule row's
       // section actually exists in the Section dropdown, so the section shown
       // as selected always matches the schedule being displayed.
-      const initialSection = sectionOptions.includes(firstRowSection)
-        ? firstRowSection
-        : sectionOptions[0] ?? firstRowSection;
-      const initialSemester = firstRow?.semester ?? data.filters?.semesters?.[0] ?? "";
-      const initialSchoolYear = firstRow?.schoolYear ?? data.filters?.schoolYears?.[0] ?? "";
+      const initialSection = sectionOptions.includes(preferredSection)
+        ? preferredSection
+        : sectionOptions[0] ?? preferredSection;
 
       setSelectedSection(initialSection);
       setSelectedSemester(initialSemester);
@@ -124,8 +140,37 @@ function Schedules() {
       toast.error("Failed to load schedules");
     });
 
+    const handleTermUpdated = (event) => {
+      const updatedTerm = normalizeActiveAcademicTerm(event?.detail);
+      if (!updatedTerm.semester && !updatedTerm.schoolYear) return;
+
+      setFilters((current) => ({
+        ...current,
+        semesters: updatedTerm.semester
+          ? [...new Set([...current.semesters, updatedTerm.semester])].sort((a, b) =>
+              a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" })
+            )
+          : current.semesters,
+        schoolYears: updatedTerm.schoolYear
+          ? [...new Set([...current.schoolYears, updatedTerm.schoolYear])].sort((a, b) =>
+              a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" })
+            )
+          : current.schoolYears,
+      }));
+
+      if (updatedTerm.semester) {
+        setSelectedSemester(updatedTerm.semester);
+      }
+      if (updatedTerm.schoolYear) {
+        setSelectedSchoolYear(updatedTerm.schoolYear);
+      }
+    };
+
+    window.addEventListener("academicTermUpdated", handleTermUpdated);
+
     return () => {
       isMounted = false;
+      window.removeEventListener("academicTermUpdated", handleTermUpdated);
     };
   }, []);
 

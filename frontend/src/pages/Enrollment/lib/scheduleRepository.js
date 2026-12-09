@@ -15,15 +15,49 @@ function sortSectionOptions(left, right) {
   return left.localeCompare(right, undefined, { numeric: true, sensitivity: "base" });
 }
 
-function formatSemester(value) {
+export function formatSemester(value) {
   const semester = String(value ?? "").trim();
   if (!semester) return "";
-  return semester.toLowerCase().includes("semester") ? semester : `${semester} Semester`;
+  const lower = semester.toLowerCase();
+  if (["1", "1st", "first", "first semester", "1st sem", "1st semester"].includes(lower)) {
+    return "1st Semester";
+  }
+  if (["2", "2nd", "second", "second semester", "2nd sem", "2nd semester"].includes(lower)) {
+    return "2nd Semester";
+  }
+  return lower.includes("semester") || lower.includes("summer") ? semester : `${semester} Semester`;
 }
 
-function formatAcademicYear(value) {
+export function formatAcademicYear(value) {
   const academicYear = String(value ?? "").trim();
   return academicYear.replace(/\s*-\s*/g, " - ");
+}
+
+export function normalizeActiveAcademicTerm(data) {
+  if (!data || typeof data !== "object") {
+    return { semester: "", schoolYear: "" };
+  }
+
+  const rawSemester = data.semester || data.activeSemesterShort || data.semesterShort || "";
+  const rawSchoolYear = data.academicYear || data.schoolYear || "";
+
+  return {
+    semester: formatSemester(rawSemester),
+    schoolYear: formatAcademicYear(rawSchoolYear),
+  };
+}
+
+export async function fetchActiveAcademicTerm() {
+  try {
+    const settingsUrl = import.meta.env.VITE_PRE_ADVISING_API_URL
+      ? `${import.meta.env.VITE_PRE_ADVISING_API_URL.replace(/\/$/, "")}/settings`
+      : "/pre-advising/settings";
+    const response = await api.get(settingsUrl);
+    return normalizeActiveAcademicTerm(response?.data);
+  } catch (err) {
+    console.warn("Failed to fetch active academic term:", err);
+    return { semester: "", schoolYear: "" };
+  }
 }
 
 function formatTime(minutes) {
@@ -162,7 +196,7 @@ export async function fetchScheduleConflicts() {
 }
 
 export async function fetchSchedulePageData() {
-  const [sectionsResponse, schedulesResponse, conflictsResponse, curriculaResponse] = await Promise.all([
+  const [sectionsResponse, schedulesResponse, conflictsResponse, curriculaResponse, activeTerm] = await Promise.all([
     api.get("/sections"),
     api.get("/schedules"),
     api.get("/schedules/conflicts").catch((err) => {
@@ -173,6 +207,7 @@ export async function fetchSchedulePageData() {
       console.warn("Failed to fetch curriculum:", err);
       return { data: [] };
     }),
+    fetchActiveAcademicTerm(),
   ]);
   const sections = Array.isArray(sectionsResponse.data) ? sectionsResponse.data : [];
   const schedules = Array.isArray(schedulesResponse.data) ? schedulesResponse.data : [];
@@ -180,12 +215,23 @@ export async function fetchSchedulePageData() {
   const sectionOptions = [...new Set(sections.map(formatSectionOption).filter(Boolean))].sort(sortSectionOptions);
   const subjectCatalog = buildSubjectCatalog(curricula);
   const rows = normalizeScheduleRows(schedules, subjectCatalog);
-  const scheduleSemesters = [...new Set(rows.map((row) => row.semester).filter(Boolean))];
-  const scheduleSchoolYears = [...new Set(rows.map((row) => row.schoolYear).filter(Boolean))];
+  const scheduleSemesters = [
+    ...new Set([
+      ...rows.map((row) => row.semester).filter(Boolean),
+      ...(activeTerm?.semester ? [activeTerm.semester] : []),
+    ]),
+  ].sort(sortSectionOptions);
+  const scheduleSchoolYears = [
+    ...new Set([
+      ...rows.map((row) => row.schoolYear).filter(Boolean),
+      ...(activeTerm?.schoolYear ? [activeTerm.schoolYear] : []),
+    ]),
+  ].sort(sortSectionOptions);
   const conflictReport = conflictsResponse?.data ?? null;
 
   return {
     rows,
+    activeTerm,
     filters: {
       sections: sectionOptions,
       semesters: scheduleSemesters,
