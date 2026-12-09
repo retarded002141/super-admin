@@ -13,6 +13,7 @@ import {
   isGradeFailed,
   formatGradeDisplay,
   calculateSemesterGwa,
+  buildIrregularCurriculumSubjects,
 } from "../lib/curriculumUtils";
 import Pagination from "./ui/Pagination";
 
@@ -602,24 +603,10 @@ function StudentsTable({
           params: { t: Date.now() },
           headers: { "Cache-Control": "no-cache" },
         });
-        const subjectIds = new Set(
-          (Array.isArray(student?.irregularSubjects) ? student.irregularSubjects : [])
-            .map((subject) => String(subject?.subjectId ?? "").trim().toLowerCase())
-            .filter(Boolean)
+        const subjects = buildIrregularCurriculumSubjects(
+          student,
+          curriculumResponse?.data
         );
-        const subjects = (Array.isArray(curriculumResponse?.data) ? curriculumResponse.data : [])
-          .flatMap((curriculum) =>
-            Array.isArray(curriculum?.subjects)
-              ? curriculum.subjects
-              : Array.isArray(curriculum?.semesters)
-                ? curriculum.semesters.flatMap((semester) =>
-                  Array.isArray(semester?.subjects) ? semester.subjects : []
-                )
-                : []
-          )
-          .filter((subject) =>
-            subjectIds.has(String(subject?.subject_code ?? "").trim().toLowerCase())
-          );
 
         if (!subjects.length) {
           setSubjectError("No matching curriculum subjects found for this irregular student.");

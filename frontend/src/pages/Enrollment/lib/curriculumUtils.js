@@ -656,3 +656,63 @@ export function calculateSemesterGwa(subjects, gradesMap = {}) {
   return "--";
 }
 
+export function getIrregularStudentSubjectCodes(student) {
+  const hasIrregularSubjects =
+    Array.isArray(student?.irregularSubjects) && student.irregularSubjects.length > 0;
+  const sourceSubjects = hasIrregularSubjects
+    ? student.irregularSubjects
+    : Array.isArray(student?.subjects)
+      ? student.subjects
+      : [];
+
+  return new Set(
+    sourceSubjects
+      .map((subject) => {
+        if (typeof subject === "string" || typeof subject === "number") {
+          return String(subject).trim().toLowerCase();
+        }
+        if (subject && typeof subject === "object") {
+          return String(
+            subject.subjectId ??
+              subject.subjectID ??
+              subject.subject_code ??
+              subject.subjectCode ??
+              subject.code ??
+              ""
+          )
+            .trim()
+            .toLowerCase();
+        }
+        return "";
+      })
+      .filter(Boolean)
+  );
+}
+
+export function buildIrregularCurriculumSubjects(student, curricula) {
+  const subjectIds = getIrregularStudentSubjectCodes(student);
+  if (subjectIds.size === 0) return [];
+
+  const seenCodes = new Set();
+  return (Array.isArray(curricula) ? curricula : [])
+    .flatMap((curriculum) =>
+      Array.isArray(curriculum?.subjects)
+        ? curriculum.subjects
+        : Array.isArray(curriculum?.semesters)
+          ? curriculum.semesters.flatMap((semester) =>
+              Array.isArray(semester?.subjects) ? semester.subjects : []
+            )
+          : []
+    )
+    .filter((subject) => {
+      const code = String(subject?.subject_code ?? subject?.code ?? "")
+        .trim()
+        .toLowerCase();
+      if (!code || !subjectIds.has(code) || seenCodes.has(code)) {
+        return false;
+      }
+      seenCodes.add(code);
+      return true;
+    });
+}
+

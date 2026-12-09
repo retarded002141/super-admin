@@ -1,7 +1,12 @@
 import React, { useMemo, useState, useEffect } from "react";
 import api from "../lib/axios";
 import toast from "react-hot-toast";
-import { xlsxToJson, jsonToXlsxBlob, downloadBlob } from "../lib/curriculumUtils.js";
+import {
+  xlsxToJson,
+  jsonToXlsxBlob,
+  downloadBlob,
+  buildIrregularCurriculumSubjects,
+} from "../lib/curriculumUtils.js";
 
 const YEAR_MAP = {
   "1st": "1st",
@@ -262,22 +267,10 @@ export default function CurriculumTable({ onRegularImportSuccess }) {
       if (curriculaResult.status !== "fulfilled") {
         throw curriculaResult.reason;
       }
-      const subjectIds = new Set(
-        (Array.isArray(student?.irregularSubjects) ? student.irregularSubjects : [])
-          .map((subject) => String(subject?.subjectId ?? "").trim().toLowerCase())
-          .filter(Boolean)
+      const curriculumSubjects = buildIrregularCurriculumSubjects(
+        student,
+        curriculaResult.value.data
       );
-      const curriculumSubjects = (Array.isArray(curriculaResult.value.data) ? curriculaResult.value.data : [])
-        .flatMap((curriculum) =>
-          Array.isArray(curriculum?.subjects)
-            ? curriculum.subjects
-            : Array.isArray(curriculum?.semesters)
-              ? curriculum.semesters.flatMap((semester) => semester?.subjects ?? [])
-              : []
-        )
-        .filter((subject) =>
-          subjectIds.has(String(subject?.subject_code ?? "").trim().toLowerCase())
-        );
       setSelectedIrregularCurriculum(studentCurriculum);
       setSelectedIrregularSubjects(curriculumSubjects);
     } catch (error) {
