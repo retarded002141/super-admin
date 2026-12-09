@@ -1,3 +1,4 @@
+import re
 from fastapi import APIRouter, HTTPException, Response, Depends
 from fpdf import FPDF
 from bson import ObjectId
@@ -95,8 +96,13 @@ async def generate_admission_slip(id: str, user: dict = Depends(get_current_user
 
     # Output to bytes
     pdf_bytes = pdf.output()
+    safe_last_name = re.sub(
+        r"[^A-Za-z0-9_-]+",
+        "_",
+        str(applicant.get("lastName") or "Applicant"),
+    ).strip("_") or "Applicant"
     headers = {
-        "Content-Disposition": f"attachment; filename={applicant.get('lastName', 'Applicant')}_Admission_Slip.pdf"
+        "Content-Disposition": f"attachment; filename={safe_last_name}_Admission_Slip.pdf"
     }
     
     return Response(content=bytes(pdf_bytes), media_type="application/pdf", headers=headers)

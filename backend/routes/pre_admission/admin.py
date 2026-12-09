@@ -42,7 +42,7 @@ from database import (
     archived_settings_collection
 )
 from middlewares.auth import get_current_user, admin_only
-from utils.pre_admission.program_capacity import with_capacity_status
+from utils.pre_admission.program_capacity import with_capacity_status_list
 
 # Set up the router
 router = APIRouter(prefix="/api/admin", tags=["Admin"])
@@ -460,7 +460,7 @@ async def get_courses(request: Request, user: dict = Depends(admin_only)):
     courses = settings.get("courses", [])
     school_year = settings.get("schoolYear")
     
-    return [with_capacity_status(c, target_col, school_year) for c in courses]
+    return with_capacity_status_list(courses, target_col, school_year)
 
 @router.post("/courses")
 async def create_course(payload: CoursePayload = Body(...), user: dict = Depends(admin_only)):
@@ -645,17 +645,60 @@ async def get_dashboard_stats(request: Request, schoolYear: str = None, archive:
     # For Interview applicants
     for_interview_list = []
     for app in filtered_applicants:
-        app_status = str(app.get("status", "")).strip()
-        app_adm_status = str(app.get("admissionStatus", "")).strip()
-        app_is_interviewed = bool(
-            app.get("isInterviewed") or
-            app.get("interviewStatus") in ["Passed", "Failed"] or
-            (app.get("interviewScore") is not None and float(app.get("interviewScore", 0)) > 0)
+        slot = str(app.get("slotStatus") or "").strip().lower()
+        admission_status = str(app.get("admissionStatus") or "").strip().lower()
+        status = str(app.get("status") or "").strip().lower()
+        remarks = str(app.get("admissionRemarks") or app.get("admissionStatus") or app.get("status") or "").strip().lower()
+        enrollment_status = str(app.get("enrollmentStatus") or "").strip().lower()
+        is_admitted = (
+            slot in {"admitted", "accepted"}
+            or admission_status in {"admitted", "confirmed", "accepted", "enrolled", "advising completed"}
+            or status in {"admitted", "confirmed", "accepted", "enrolled", "advising completed"}
+            or remarks in {"admitted", "accepted"}
+            or enrollment_status in {"admitted", "enrolled", "confirmed"}
         )
-        if app_status == "For Interview" or app_adm_status == "For Interview":
-            for_interview_list.append(app)
-        elif not app_is_interviewed and app_status not in ["Passed", "Failed", "Enrolled", "Admitted"] and app_adm_status not in ["Passed", "Failed", "Admitted", "Confirmed", "Advising Completed"]:
-            for_interview_list.append(app)
+
+        app_institute = str(app.get("institute") or "").strip().lower()
+        institute = next(
+            (
+                item for item in all_institutes
+                if app_institute and any(
+                    str(item.get(field) or "").strip().lower() == app_institute
+                    for field in ("_id", "name", "abbreviation")
+                )
+            ),
+            None,
+        )
+        is_interview_waived = (
+            app.get("isInterviewWaived") is True
+            or str(app.get("isInterviewWaived", "")).strip().lower() == "true"
+            or bool(institute and (institute.get("requiresInterview") is False or institute.get("hasInterview") is False))
+        )
+        is_interviewed_flag = (
+            app.get("isInterviewed") is True
+            or str(app.get("isInterviewed", "")).strip().lower() == "true"
+        )
+        try:
+            has_interview_score = float(app.get("interviewScore") or 0) > 0
+        except (TypeError, ValueError):
+            has_interview_score = False
+        has_finished_interview = is_interviewed_flag if is_interview_waived else (
+            is_interviewed_flag
+            or str(app.get("interviewStatus") or "").strip() in {"Passed", "Failed"}
+            or has_interview_score
+        )
+
+        if (
+            is_admitted
+            or slot in {"forfeit", "forfeited"}
+            or is_interview_waived
+            or has_finished_interview
+            or admission_status in {"passed", "failed", "rejected"}
+            or status in {"passed", "failed", "rejected"}
+        ):
+            continue
+
+        for_interview_list.append(app)
             
     for_interview_count = len(for_interview_list)
 
@@ -1103,7 +1146,6 @@ async def send_bulk_emails(payload: SendBulkEmailsPayload = Body(...), user: dic
     sent_count = 0
     failed_count = 0
 
-    brevo_active = bool(os.getenv("BREVO_API_KEY"))
     live_dispatched = False
 
     for email_data in emails:
@@ -1114,18 +1156,17 @@ async def send_bulk_emails(payload: SendBulkEmailsPayload = Body(...), user: dic
         html_message = email_data.get("htmlMessage")
         email_type = email_data.get("type", "Admission Qualification Notice")
 
-        try:
-            # 1. Attempt real email via Brevo HTTP API
-            if to_email:
-                from utils.pre_admission.email_service import send_mail
-                try:
-                    res = send_mail(to_email, subject, message_body, html=html_message)
-                    if res:
-                        live_dispatched = True
-                except Exception as mail_err:
-                    print(f"[EMAIL WARNING] Live dispatch failed for {to_email}: {mail_err}")
+        if not to_email:
+            failed_count += 1
+            continue
 
-            # 2. Safely update database flag and save sent email content
+        try:
+            from utils.pre_admission.email_service import send_mail
+            if not send_mail(to_email, subject, message_body, html=html_message):
+                failed_count += 1
+                continue
+            live_dispatched = True
+
             if app_id:
                 query = {"_id": ObjectId(app_id)} if ObjectId.is_valid(app_id) else {"applicantId": app_id}
                 set_fields = {"isEmailSent": True}
@@ -1148,10 +1189,14 @@ async def send_bulk_emails(payload: SendBulkEmailsPayload = Body(...), user: dic
                 )
             sent_count += 1
         except Exception as e:
-            print(f"Failed to record email for {to_email}: {e}")
+            print(f"Failed to send or record email for {to_email}: {e}")
             failed_count += 1
 
-    feedback_msg = f"Message sent successfully to {sent_count} applicant(s)." if sent_count > 1 else "Message sent successfully!"
+    feedback_msg = (
+        f"Message sent successfully to {sent_count} applicant(s)."
+        if sent_count
+        else "No emails were sent."
+    )
 
     return {
         "message": feedback_msg,
@@ -1270,6 +1315,52 @@ async def reassign_applicant_program(id: str, payload: ReassignProgramPayload = 
     existing = applicant_collection.find_one({"_id": ObjectId(id)})
     if not existing:
         raise HTTPException(status_code=404, detail="Applicant not found")
+
+    settings = settings_collection.find_one({"institute": "Admission"}) or {}
+    institutes = settings.get("institutes", [])
+    requested_program = " ".join(str(new_program).split()).casefold()
+    matching_course = None
+
+    for course in settings.get("courses", []):
+        course_name = str(course.get("name") or "").strip()
+        abbreviation = str(course.get("abbreviation") or "").strip()
+        valid_programs = {
+            " ".join(value.split()).casefold()
+            for value in (course_name, abbreviation, f"{course_name} - {abbreviation}")
+            if value
+        }
+        if requested_program in valid_programs:
+            matching_course = course
+            break
+
+    if not matching_course:
+        raise HTTPException(status_code=400, detail="Invalid program selection.")
+
+    institute_value = str(
+        matching_course.get("institute") or matching_course.get("instituteCode") or ""
+    ).strip().casefold()
+    institute = next(
+        (
+            item for item in institutes
+            if institute_value and any(
+                str(item.get(field) or "").strip().casefold() == institute_value
+                for field in ("_id", "name", "abbreviation", "code")
+            )
+        ),
+        None,
+    )
+    institute_abbreviation = str(
+        (institute or {}).get("abbreviation") or institute_value
+    ).strip().upper()
+    course_abbreviation = str(matching_course.get("abbreviation") or "").strip().upper()
+    course_name = str(matching_course.get("name") or "").strip().lower()
+    is_iiti_course = (
+        institute_abbreviation == "IITI"
+        if institute_value
+        else course_abbreviation == "BSIT" or "information technology" in course_name
+    )
+    if not is_iiti_course:
+        raise HTTPException(status_code=400, detail="Only IITI programs can be assigned.")
         
     orig_fc = existing.get("originalFirstChoice") or existing.get("firstChoice") or (existing.get("profile") or {}).get("appDetails", {}).get("firstChoice", "")
 

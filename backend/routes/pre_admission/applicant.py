@@ -20,6 +20,7 @@ from database import applicant_collection, settings_collection, notification_col
 from middlewares.auth import get_current_user, applicant_only
 from utils.file_upload import save_upload
 from utils.pre_admission.limiter import limiter
+from utils.pre_admission.program_capacity import find_course_by_name, with_capacity_status
 from schemas.pre_admission_payloads import AcceptOfferPayload, AdmissionDecisionPayload
 
 router = APIRouter(prefix="/api/applicant", tags=["Applicant"])
@@ -33,8 +34,10 @@ def sanitize_ph_phone(phone_str: str) -> str:
     clean = re.sub(r"[^\d+]", "", str(phone_str).strip())
     if clean.startswith("+63"):
         clean = "0" + clean[3:]
-    elif clean.startswith("63"):
+    elif clean.startswith("63") and len(clean) == 12:
         clean = "0" + clean[2:]
+    elif clean.startswith("9") and len(clean) == 10:
+        clean = "0" + clean
     return clean
 
 # ==========================================
@@ -42,7 +45,8 @@ def sanitize_ph_phone(phone_str: str) -> str:
 # ==========================================
 
 @router.post("/send-signup-otp")
-async def send_signup_otp(payload: dict = Body(...)):
+@limiter.limit("5/minute")
+async def send_signup_otp(request: Request, payload: dict = Body(...)):
     email = payload.get("email", "").strip().lower()
     if applicant_collection.find_one({"email": email}):
         raise HTTPException(status_code=400, detail="An account with this email already exists.")
@@ -111,8 +115,10 @@ async def register(payload: dict = Body(...)):
     email = payload.get("email")
     password = payload.get("password")
 
-    if not email or not password:
+    if not email or not isinstance(password, str) or not password:
         raise HTTPException(status_code=400, detail="Missing required fields")
+    if len(password) < 8:
+        raise HTTPException(status_code=400, detail="Password must be at least 8 characters long.")
 
     if applicant_collection.find_one({"email": email}):
         raise HTTPException(status_code=400, detail="An account with this email already exists.")
@@ -145,7 +151,8 @@ async def register(payload: dict = Body(...)):
     return {"msg": "Registered successfully", "tracking_slug": slug}
 
 @router.post("/login")
-async def login(payload: dict = Body(...)):
+@limiter.limit("5/minute")
+async def login(request: Request, payload: dict = Body(...)):
     email = payload.get("email")
     password = payload.get("password")
 
@@ -203,8 +210,159 @@ async def update_profile(
     if settings and settings.get("admissionStatus") in ["Closed", False]:
         raise HTTPException(status_code=403, detail="The admission portal is currently closed. You are in read-only mode.")
 
-    parsed_data = json.loads(data)
+    try:
+        parsed_data = json.loads(data)
+    except json.JSONDecodeError as exc:
+        raise HTTPException(status_code=400, detail="Profile data must be valid JSON.") from exc
+    if not isinstance(parsed_data, dict):
+        raise HTTPException(status_code=400, detail="Profile data must be a JSON object.")
+
     applicant_id = user["id"]
+    applicant = applicant_collection.find_one({"_id": ObjectId(applicant_id)})
+    if not applicant:
+        raise HTTPException(status_code=404, detail="Applicant profile not found.")
+    if applicant.get("isSubmitted") and not applicant.get("isUnlocked"):
+        raise HTTPException(
+            status_code=403,
+            detail="Application already submitted. Editing is disabled unless an admin unlocks your profile."
+        )
+
+    courses = settings.get("courses", []) if settings else []
+    incoming_education = parsed_data.get("education")
+    if not isinstance(incoming_education, dict):
+        incoming_education = {}
+    existing_profile = applicant.get("profile")
+    existing_app_details = (
+        existing_profile.get("appDetails", {})
+        if isinstance(existing_profile, dict)
+        else {}
+    )
+    if not isinstance(existing_app_details, dict):
+        existing_app_details = {}
+    existing_education = applicant.get("education")
+    if not isinstance(existing_education, dict) and isinstance(existing_profile, dict):
+        existing_education = existing_profile.get("education")
+    if not isinstance(existing_education, dict):
+        existing_education = {}
+    existing_shs_education = existing_education.get("shs")
+    if not isinstance(existing_shs_education, dict):
+        existing_shs_education = {}
+    root_app_details = applicant.get("appDetails")
+    if not isinstance(root_app_details, dict):
+        root_app_details = {}
+    existing_first_choice = (
+        applicant.get("firstChoice")
+        or existing_app_details.get("firstChoice")
+        or root_app_details.get("firstChoice", "")
+    )
+    existing_second_choice = (
+        applicant.get("secondChoice")
+        or existing_app_details.get("secondChoice")
+        or root_app_details.get("secondChoice", "")
+    )
+    first_choice = parsed_data.get("firstChoice")
+    second_choice = parsed_data.get("secondChoice")
+    effective_first_choice = (
+        first_choice if first_choice is not None else existing_first_choice
+    )
+    effective_second_choice = (
+        second_choice if second_choice is not None else existing_second_choice
+    )
+
+    def same_program(left, right):
+        if not left or not right:
+            return False
+        if str(left).strip().casefold() == str(right).strip().casefold():
+            return True
+        left_course = find_course_by_name(courses, str(left))
+        right_course = find_course_by_name(courses, str(right))
+        if not left_course or not right_course:
+            return False
+        left_id = str(left_course.get("_id") or "")
+        right_id = str(right_course.get("_id") or "")
+        return (
+            (left_id and left_id == right_id)
+            or str(left_course.get("name") or "").strip().casefold()
+            == str(right_course.get("name") or "").strip().casefold()
+        )
+
+    if (
+        (first_choice or second_choice)
+        and same_program(effective_first_choice, effective_second_choice)
+    ):
+        raise HTTPException(status_code=400, detail="First and second choices cannot be the same program.")
+
+    if first_choice or second_choice:
+        first_course = find_course_by_name(courses, str(effective_first_choice or ""))
+        second_course = find_course_by_name(courses, str(effective_second_choice or ""))
+        if second_choice and second_course and (
+            second_course.get("hasBoardExam") is True
+            or second_course.get("hasBoardExam") == "true"
+            or second_course.get("hasBoard") is True
+            or second_course.get("hasBoard") == "true"
+        ):
+            raise HTTPException(
+                status_code=400,
+                detail="Board exam programs can only be selected as your 1st Choice."
+            )
+
+        grade_requirement = (
+            first_course.get("gradeRequirement")
+            if first_course and first_choice
+            else None
+        )
+        shs_education = incoming_education.get("shs")
+        if not isinstance(shs_education, dict):
+            shs_education = {}
+        effective_gwa = next(
+            (
+                value for value in (
+                    incoming_education.get("gwa"),
+                    incoming_education.get("grade11Gwa"),
+                    incoming_education.get("seniorHighGwa"),
+                    shs_education.get("gwa"),
+                    shs_education.get("grade11Gwa"),
+                    applicant.get("gwa"),
+                    applicant.get("grade11Gwa"),
+                    applicant.get("seniorHighGwa"),
+                    existing_education.get("gwa"),
+                    existing_education.get("grade11Gwa"),
+                    existing_education.get("seniorHighGwa"),
+                    existing_shs_education.get("gwa"),
+                    existing_shs_education.get("grade11Gwa")
+                )
+                if value not in (None, "")
+            ),
+            0
+        )
+        try:
+            gwa_value = float(effective_gwa)
+            minimum_gwa = float(grade_requirement) if grade_requirement not in (None, "") else 0
+        except (TypeError, ValueError):
+            gwa_value = 0
+            minimum_gwa = 0
+        if gwa_value > 0 and minimum_gwa > 0 and gwa_value < minimum_gwa:
+            raise HTTPException(
+                status_code=400,
+                detail=f"A GWA of at least {minimum_gwa:g} is required for {effective_first_choice}."
+            )
+
+        school_year = (settings or {}).get("schoolYear") or parsed_data.get("schoolYear")
+        for selected_choice, existing_choice in (
+            (first_choice, existing_first_choice),
+            (second_choice, existing_second_choice)
+        ):
+            if not selected_choice or same_program(selected_choice, existing_choice):
+                continue
+            course = find_course_by_name(courses, str(selected_choice))
+            if not course:
+                continue
+            capacity = with_capacity_status(course, applicant_collection, school_year)
+            if capacity.get("isApplicationLimitReached") or capacity.get("isFull"):
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"{selected_choice} has reached its application limit or capacity. Please select another program."
+                )
 
     # Duplicate name check
     if not parsed_data.get("education") and parsed_data.get("firstName"):
@@ -278,6 +436,29 @@ async def update_profile(
         update_data["indigenous"] = parsed_data.get("indigenous", False)
         update_data["soloParent"] = parsed_data.get("soloParent", False)
         update_data["fourPs"] = parsed_data.get("fourPs", False)
+
+        for field in ("contactNumber", "fatherContact", "motherContact"):
+            value = update_data.get(field)
+            if value is None:
+                continue
+            value = str(value).strip()
+            if field != "contactNumber" and value.upper() in {
+                "N/A", "NONE", "NA", "DECEASED", "NOT APPLICABLE", "NULL"
+            }:
+                update_data[field] = ""
+                continue
+            normalized_phone = sanitize_ph_phone(value)
+            if normalized_phone and not re.fullmatch(r"09\d{9}", normalized_phone):
+                label = {
+                    "contactNumber": "Applicant contact number",
+                    "fatherContact": "Father's contact number",
+                    "motherContact": "Mother's contact number"
+                }[field]
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"{label} must start with '09' and be exactly 11 digits."
+                )
+            update_data[field] = normalized_phone
 
     # Clean None values
     update_data = {k: v for k, v in update_data.items() if v is not None}
@@ -487,7 +668,8 @@ async def final_submit(
 # ==========================================
 
 @router.post("/otp/send")
-async def send_otp(payload: dict = Body(...)):
+@limiter.limit("5/minute")
+async def send_otp(request: Request, payload: dict = Body(...)):
     email = payload.get("email")
     applicant = applicant_collection.find_one({"email": email})
     
@@ -527,7 +709,8 @@ async def send_otp(payload: dict = Body(...)):
     return {"msg": "OTP has been sent to your email."}
 
 @router.post("/otp/verify")
-async def verify_otp(payload: dict = Body(...)):
+@limiter.limit("5/minute")
+async def verify_otp(request: Request, payload: dict = Body(...)):
     email = payload.get("email")
     otp = payload.get("otp")
     
@@ -563,7 +746,8 @@ async def verify_otp(payload: dict = Body(...)):
     }
 
 @router.post("/forgot-password")
-async def forgot_password(payload: dict = Body(...)):
+@limiter.limit("5/minute")
+async def forgot_password(request: Request, payload: dict = Body(...)):
     email = payload.get("email")
     applicant = applicant_collection.find_one({"email": email})
     

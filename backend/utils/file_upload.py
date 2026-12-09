@@ -1,5 +1,7 @@
 import os
 import time
+import uuid
+import asyncio
 from fastapi import UploadFile, HTTPException
 import cloudinary
 import cloudinary.uploader
@@ -42,8 +44,25 @@ async def save_upload(file: UploadFile, fieldname: str):
     clean_name = os.path.basename(file.filename or "")
     ext = os.path.splitext(clean_name)[1].lower()
 
-    if not ext or ext not in ALLOWED_EXTENSIONS or (file.content_type and file.content_type.lower() not in ALLOWED_MIMETYPES):
-        raise HTTPException(status_code=400, detail="Error: Only Images (JPEG, PNG, WEBP), PDFs, CSV, and Excel spreadsheets are allowed!")
+    allowed_extensions = ALLOWED_EXTENSIONS
+    allowed_mimetypes = ALLOWED_MIMETYPES
+    error_message = "Error: Only Images (JPEG, PNG, WEBP), PDFs, CSV, and Excel spreadsheets are allowed!"
+    if fieldname == "photo":
+        allowed_extensions = {".jpeg", ".jpg", ".png"}
+        allowed_mimetypes = {"image/jpeg", "image/jpg", "image/png"}
+        error_message = "Only JPEG, JPG, or PNG image files are accepted for applicant photo."
+    elif fieldname == "documents":
+        allowed_extensions = {".jpeg", ".jpg", ".png", ".pdf"}
+        allowed_mimetypes = {"image/jpeg", "image/jpg", "image/png", "application/pdf"}
+        error_message = "Only JPEG, JPG, PNG, or PDF files are accepted for applicant documents."
+
+    content_type = (file.content_type or "").lower()
+    if (
+        not ext
+        or ext not in allowed_extensions
+        or (content_type and content_type not in allowed_mimetypes)
+    ):
+        raise HTTPException(status_code=400, detail=error_message)
         
     # 2. Check size and read content
     content = await file.read()
@@ -55,21 +74,32 @@ async def save_upload(file: UploadFile, fieldname: str):
         
     # 4. Generate unique filename prefix
     timestamp = int(time.time() * 1000)
-    public_id = f"{fieldname}-{timestamp}"
+    public_id = f"{fieldname}-{timestamp}-{uuid.uuid4().hex[:8]}"
     
     # 5. Upload to Cloudinary cloud bucket directly from memory (with local storage fallback)
     try:
-        result = cloudinary.uploader.upload(
-            content, 
-            public_id=public_id, 
-            folder="btech_admission", 
+        result = await asyncio.to_thread(
+            cloudinary.uploader.upload,
+            content,
+            public_id=public_id,
+            folder="btech_admission",
             resource_type="auto"
         )
-        return result.get("secure_url")
+        secure_url = result.get("secure_url")
+        if secure_url:
+            return secure_url
+        raise RuntimeError("Cloudinary did not return a secure URL.")
     except Exception as e:
         print(f"[STORAGE ERROR] Cloudinary Upload Notice: {e}. Saving to local storage.")
         new_filename = f"{public_id}{ext}"
         file_path = os.path.join(UPLOAD_DIR, new_filename)
-        with open(file_path, "wb") as f:
-            f.write(content)
+        try:
+            with open(file_path, "wb") as f:
+                f.write(content)
+        except OSError as storage_error:
+            print(f"[STORAGE ERROR] Local upload fallback failed: {storage_error}")
+            raise HTTPException(
+                status_code=500,
+                detail="File upload service failed. Please try again."
+            ) from storage_error
         return f"/uploads/{new_filename}"

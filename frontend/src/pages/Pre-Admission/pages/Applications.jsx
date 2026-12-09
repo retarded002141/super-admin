@@ -44,6 +44,82 @@ const getCourseAbbreviation = (courseName, coursesList) => {
   }
 };
 
+const isIitiCourse = (course, institutesList) => {
+  const instituteValue = String(course?.institute || course?.instituteCode || "").trim().toLowerCase();
+  const institute = instituteValue
+    ? institutesList.find(item =>
+      [item._id, item.name, item.abbreviation, item.code]
+        .some(value => String(value || "").trim().toLowerCase() === instituteValue)
+    )
+    : null;
+  const instituteAbbreviation = String(institute?.abbreviation || instituteValue).trim().toUpperCase();
+  const abbreviation = String(course?.abbreviation || "").trim().toUpperCase();
+  const name = String(course?.name || "").trim().toLowerCase();
+
+  if (instituteValue) return instituteAbbreviation === "IITI";
+  return abbreviation === "BSIT" || name.includes("information technology");
+};
+
+const isProgramAtLimit = (course) => {
+  if (!course) return false;
+  if (course.isApplicationLimitReached === true || course.isApplicationLimitReached === "true") return true;
+  const applicationLimit = Number(course.applicationLimit) || 0;
+  const applicants = Number(course.applicants) || 0;
+  return applicationLimit > 0 && applicants >= applicationLimit;
+};
+
+const normalizeProgramChoice = (value) => String(value || "").trim().replace(/\s+/g, " ").toLowerCase();
+
+const courseMatchesChoice = (course, choice) => {
+  const normalizedChoice = normalizeProgramChoice(choice);
+  if (!normalizedChoice) return false;
+
+  const name = normalizeProgramChoice(course?.name);
+  const abbreviation = normalizeProgramChoice(course?.abbreviation);
+  const aliases = [
+    name,
+    abbreviation,
+    `${name} - ${abbreviation}`,
+    `${abbreviation} - ${name}`
+  ].filter(Boolean);
+
+  return aliases.includes(normalizedChoice)
+    || normalizedChoice.split(" - ").some(part => part === name || part === abbreviation);
+};
+
+const findProgramChoice = (courses, choice) => courses.find(course => courseMatchesChoice(course, choice));
+
+const isSameProgramChoice = (left, right, courses) => {
+  if (!left || !right) return normalizeProgramChoice(left) === normalizeProgramChoice(right);
+  const leftCourse = findProgramChoice(courses, left);
+  const rightCourse = findProgramChoice(courses, right);
+  if (leftCourse && rightCourse) {
+    return normalizeProgramChoice(leftCourse.name) === normalizeProgramChoice(rightCourse.name);
+  }
+  return normalizeProgramChoice(left) === normalizeProgramChoice(right);
+};
+
+const isBoardExamProgram = (course) => (
+  course?.hasBoardExam === true
+  || course?.hasBoardExam === "true"
+  || course?.hasBoard === true
+  || course?.hasBoard === "true"
+);
+
+const buildChoiceOptions = (courses, otherChoice, currentChoice, isSecondChoice = false) => (
+  courses.map(course => {
+    const isCurrentChoice = isSameProgramChoice(course.name, currentChoice, courses);
+    return {
+      ...course,
+      disabled: (
+        (isProgramAtLimit(course) && !isCurrentChoice)
+        || isSameProgramChoice(course.name, otherChoice, courses)
+        || (isSecondChoice && isBoardExamProgram(course))
+      )
+    };
+  })
+);
+
 const normalizeApplicantType = (val) => {
   if (!val) return "";
   const s = String(val).toUpperCase();
@@ -186,7 +262,14 @@ const SelectFormField = ({ label, value, onChange, options, className = "", disa
       >
         <option value="" disabled hidden>SELECT PROGRAM</option>
         {options.map((option, index) => (
-          <option key={index} value={option.name.toUpperCase()} className="text-gray-800">{option.name.toUpperCase()}</option>
+          <option
+            key={index}
+            value={option.name.toUpperCase()}
+            disabled={Boolean(option.disabled)}
+            className={option.disabled ? "text-gray-400 bg-gray-100" : "text-gray-800"}
+          >
+            {option.name.toUpperCase()}
+          </option>
         ))}
       </select>
       <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center px-2 text-gray-700">
@@ -423,6 +506,10 @@ export default function Applications({ navigateToTab, navigationState }) {
   /* --- DYNAMIC STATES --- */
   const [coursesList, setCoursesList] = useState([]);
   const [institutesList, setInstitutesList] = useState([]);
+  const iitiCoursesList = useMemo(
+    () => coursesList.filter(course => isIitiCourse(course, institutesList)),
+    [coursesList, institutesList]
+  );
 
   /* --- ROLE STATE --- */
   const [userRole, setUserRole] = useState("Admin");
@@ -499,6 +586,16 @@ export default function Applications({ navigateToTab, navigationState }) {
   }, [draftRatings]);
 
   const [newApplicant, setNewApplicant] = useState(null);
+  const firstChoice = newApplicant?.profile?.appDetails?.firstChoice || "";
+  const secondChoice = newApplicant?.profile?.appDetails?.secondChoice || "";
+  const firstChoiceOptions = useMemo(
+    () => buildChoiceOptions(iitiCoursesList, secondChoice, firstChoice),
+    [iitiCoursesList, firstChoice, secondChoice]
+  );
+  const secondChoiceOptions = useMemo(
+    () => buildChoiceOptions(iitiCoursesList, firstChoice, secondChoice, true),
+    [iitiCoursesList, firstChoice, secondChoice]
+  );
   const [activeRatingDropdown, setActiveRatingDropdown] = useState(null);
 
   // --- PRINT STATE ---
@@ -1792,6 +1889,40 @@ export default function Applications({ navigateToTab, navigationState }) {
       }
     }
 
+    const originalFirstChoice = selectedApplicant?.profile?.appDetails?.firstChoice || "";
+    const originalSecondChoice = selectedApplicant?.profile?.appDetails?.secondChoice || "";
+    const firstChoiceChanged = !isEditing
+      || !isSameProgramChoice(a.firstChoice, originalFirstChoice, iitiCoursesList);
+    const secondChoiceChanged = !isEditing
+      || !isSameProgramChoice(a.secondChoice, originalSecondChoice, iitiCoursesList);
+
+    if (firstChoiceChanged || secondChoiceChanged) {
+      if (isSameProgramChoice(a.firstChoice, a.secondChoice, iitiCoursesList)) {
+        toast.warning("1st Choice and 2nd Choice cannot be the same program.");
+        return;
+      }
+
+      const firstCourse = findProgramChoice(iitiCoursesList, a.firstChoice);
+      const secondCourse = findProgramChoice(iitiCoursesList, a.secondChoice);
+
+      if ((firstChoiceChanged && !firstCourse) || (secondChoiceChanged && !secondCourse)) {
+        toast.warning("Please select IITI programs for the changed program choices.");
+        return;
+      }
+      if ((firstChoiceChanged && firstCourse && isProgramAtLimit(firstCourse))
+        || (secondChoiceChanged && secondCourse && isProgramAtLimit(secondCourse))) {
+        const fullCourse = firstChoiceChanged && firstCourse && isProgramAtLimit(firstCourse)
+          ? firstCourse
+          : secondCourse;
+        toast.warning(`${fullCourse.name} has reached its applicant limit. Please choose another program.`);
+        return;
+      }
+      if (secondChoiceChanged && secondCourse && isBoardExamProgram(secondCourse)) {
+        toast.warning("Board exam programs can only be selected as your 1st Choice.");
+        return;
+      }
+    }
+
     if (p.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(p.email)) {
       toast.warning("Please enter a valid email address containing '@' (e.g., email@gmail.com).");
       return;
@@ -2682,8 +2813,8 @@ export default function Applications({ navigateToTab, navigationState }) {
                       <option value="ALS">ALS</option>
                     </select>
                   </div>
-                  <SelectFormField required label="First Choice Program" value={newApplicant.profile.appDetails.firstChoice} onChange={e => updateNewApplicant('profile.appDetails.firstChoice', e.target.value)} options={coursesList} />
-                  <SelectFormField required label="Second Choice Program" value={newApplicant.profile.appDetails.secondChoice} onChange={e => updateNewApplicant('profile.appDetails.secondChoice', e.target.value)} options={coursesList} />
+                  <SelectFormField required label="First Choice Program" value={newApplicant.profile.appDetails.firstChoice} onChange={e => updateNewApplicant('profile.appDetails.firstChoice', e.target.value)} options={firstChoiceOptions} />
+                  <SelectFormField required label="Second Choice Program" value={newApplicant.profile.appDetails.secondChoice} onChange={e => updateNewApplicant('profile.appDetails.secondChoice', e.target.value)} options={secondChoiceOptions} />
                 </div>
               </div>
 
@@ -2904,15 +3035,15 @@ export default function Applications({ navigateToTab, navigationState }) {
                   <FormField label="Academic Year & Semester" value={selectedApplicant.schoolYear || "N/A"} isEditMode={false} />
                   {(selectedApplicant?.isRejectedFirstChoice || selectedApplicant?.isReassigned) ? (
                     isInlineEditMode ? (
-                      <SelectFormField label="Program" value={selectedApplicant?.isReassigned ? (newApplicant?.profile?.appDetails?.firstChoice || "") : (newApplicant?.profile?.appDetails?.secondChoice || "")} onChange={(e) => handleInlineChange("appDetails", null, selectedApplicant?.isReassigned ? "firstChoice" : "secondChoice", e.target.value)} options={coursesList} />
+                      <SelectFormField label="Program" value={selectedApplicant?.isReassigned ? (newApplicant?.profile?.appDetails?.firstChoice || "") : (newApplicant?.profile?.appDetails?.secondChoice || "")} onChange={(e) => handleInlineChange("appDetails", null, selectedApplicant?.isReassigned ? "firstChoice" : "secondChoice", e.target.value)} options={selectedApplicant?.isReassigned ? firstChoiceOptions : secondChoiceOptions} />
                     ) : (
                       <FormField label="Program" value={selectedApplicant?.isReassigned ? (selectedApplicant.profile.appDetails.firstChoice?.split(" - ")[0].trim() || "") : (selectedApplicant.profile.appDetails.secondChoice?.split(" - ")[0].trim() || "")} isEditMode={false} />
                     )
                   ) : (
                     isInlineEditMode ? (
                       <>
-                        <SelectFormField label="First Choice Program" value={newApplicant?.profile?.appDetails?.firstChoice || ""} onChange={(e) => handleInlineChange("appDetails", null, "firstChoice", e.target.value)} options={coursesList} />
-                        <SelectFormField label="Second Choice Program" value={newApplicant?.profile?.appDetails?.secondChoice || ""} onChange={(e) => handleInlineChange("appDetails", null, "secondChoice", e.target.value)} options={coursesList} />
+                        <SelectFormField label="First Choice Program" value={newApplicant?.profile?.appDetails?.firstChoice || ""} onChange={(e) => handleInlineChange("appDetails", null, "firstChoice", e.target.value)} options={firstChoiceOptions} />
+                        <SelectFormField label="Second Choice Program" value={newApplicant?.profile?.appDetails?.secondChoice || ""} onChange={(e) => handleInlineChange("appDetails", null, "secondChoice", e.target.value)} options={secondChoiceOptions} />
                       </>
                     ) : (
                       <>
@@ -3947,8 +4078,12 @@ export default function Applications({ navigateToTab, navigationState }) {
                   className="w-full border border-gray-300 rounded-xl px-4 py-3 text-[13px] focus:outline-none focus:ring-2 focus:ring-[#376e35] transition"
                 >
                   <option value="" disabled>-- Select a Program --</option>
-                  {coursesList.map((course) => (
-                    <option key={course._id} value={`${course.name} - ${course.abbreviation}`}>
+                  {iitiCoursesList.map((course) => (
+                    <option
+                      key={course._id}
+                      value={`${course.name} - ${course.abbreviation}`}
+                      disabled={isProgramAtLimit(course)}
+                    >
                       {course.abbreviation} - {course.name}
                     </option>
                   ))}

@@ -78,6 +78,42 @@ def _build_course_match_query(course_pattern):
     }
 
 
+def _doc_matches_course(doc, pattern):
+    if not doc or not pattern:
+        return False
+
+    for field in ("activeProgram", "reassignedProgram", "reconsiderationProgram"):
+        value = doc.get(field)
+        if value and pattern.match(str(value).strip()):
+            return True
+
+    has_override = bool(
+        doc.get("reconsiderationProgram")
+        or doc.get("reassignedProgram")
+        or doc.get("activeProgram")
+    )
+    if has_override:
+        return False
+
+    profile = doc.get("profile")
+    app_details = profile.get("appDetails", {}) if isinstance(profile, dict) else {}
+    is_rejected_first = doc.get("isRejectedFirstChoice") is True
+    choice_fields = ("secondChoice",) if is_rejected_first else ("firstChoice",)
+    profile_choice_fields = ("secondChoice",) if is_rejected_first else ("firstChoice",)
+
+    if any(pattern.match(str(doc.get(field) or "").strip()) for field in choice_fields):
+        return True
+    if any(pattern.match(str(app_details.get(field) or "").strip()) for field in profile_choice_fields):
+        return True
+
+    return (
+        not doc.get("firstChoice")
+        and not app_details.get("firstChoice")
+        and bool(doc.get("course"))
+        and bool(pattern.match(str(doc["course"]).strip()))
+    )
+
+
 def _build_school_year_condition(school_year):
     if not school_year:
         return None
@@ -132,8 +168,15 @@ def get_program_applicants_count(applicant_collection, school_year, program_name
     and_conditions = [
         _build_course_match_query(pattern),
         {
-            "slotStatus": {"$nin": ["Forfeited", "forfeited", "Forfeit", "forfeit"]},
-            "admissionStatus": {"$nin": ["Forfeited", "forfeited", "Forfeit", "forfeit"]}
+            "$or": [
+                {"isSubmitted": True},
+                {"is_submitted": True}
+            ]
+        },
+        {
+            "slotStatus": {"$nin": ["Forfeited", "forfeited", "Forfeit", "forfeit", "Rejected", "rejected"]},
+            "admissionStatus": {"$nin": ["Forfeited", "forfeited", "Forfeit", "forfeit", "Rejected", "rejected"]},
+            "status": {"$nin": ["Rejected", "rejected"]}
         }
     ]
 
@@ -160,6 +203,81 @@ def with_capacity_status(course, applicant_collection, school_year):
     enriched["isFull"] = limit > 0 and seated >= limit
     enriched["isApplicationLimitReached"] = applicationLimit > 0 and applicants >= applicationLimit
     return enriched
+
+
+def with_capacity_status_list(courses, applicant_collection, school_year):
+    if not courses:
+        return []
+
+    school_year_condition = _build_school_year_condition(school_year) or {}
+    projection = {
+        "activeProgram": 1,
+        "reassignedProgram": 1,
+        "reconsiderationProgram": 1,
+        "firstChoice": 1,
+        "secondChoice": 1,
+        "isRejectedFirstChoice": 1,
+        "profile.appDetails.firstChoice": 1,
+        "profile.appDetails.secondChoice": 1,
+        "course": 1,
+        "slotStatus": 1,
+        "admissionStatus": 1,
+        "status": 1,
+        "isSubmitted": 1,
+        "is_submitted": 1
+    }
+    applicants = list(applicant_collection.find(school_year_condition, projection))
+    forfeited_statuses = {"forfeit", "forfeited"}
+    rejected_statuses = {"forfeit", "forfeited", "rejected"}
+    results = []
+
+    for course in courses:
+        enriched = dict(course)
+        if "_id" in enriched:
+            enriched["_id"] = str(enriched["_id"])
+
+        limit = _to_int(enriched.get("limit"), 0)
+        application_limit = _to_int(enriched.get("applicationLimit"), 0)
+        pattern = _build_course_pattern(course)
+        seated = 0
+        applicant_count = 0
+
+        if pattern:
+            for applicant in applicants:
+                if not _doc_matches_course(applicant, pattern):
+                    continue
+
+                slot_status = str(applicant.get("slotStatus") or "").strip().lower()
+                admission_status = str(applicant.get("admissionStatus") or "").strip().lower()
+                status = str(applicant.get("status") or "").strip().lower()
+
+                if (
+                    (slot_status == "admitted" or admission_status == "admitted")
+                    and slot_status not in forfeited_statuses
+                    and admission_status not in forfeited_statuses
+                ):
+                    seated += 1
+
+                is_submitted = applicant.get("isSubmitted") is True or applicant.get("is_submitted") is True
+                if (
+                    is_submitted
+                    and slot_status not in rejected_statuses
+                    and admission_status not in rejected_statuses
+                    and status != "rejected"
+                ):
+                    applicant_count += 1
+
+        enriched["limit"] = limit
+        enriched["applicationLimit"] = application_limit
+        enriched["seated"] = seated
+        enriched["applicants"] = applicant_count
+        enriched["isFull"] = limit > 0 and seated >= limit
+        enriched["isApplicationLimitReached"] = (
+            application_limit > 0 and applicant_count >= application_limit
+        )
+        results.append(enriched)
+
+    return results
 
 
 def find_course_by_name(courses, program_name):

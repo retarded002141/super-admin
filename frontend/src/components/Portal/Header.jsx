@@ -8,11 +8,11 @@ export function Header({ title }) {
   const isPreOrPostAdmission = title.includes('Pre-Admission') || title.includes('Post-Admission') || ['Dashboard', 'Applications', 'Pre-Admission', 'Post-Admission', 'Settings'].includes(title);
 
   const getSubtitle = (t) => {
-    if (t.includes('Dashboard')) return 'Overview of applicant data and statistics';
-    if (t.includes('Applications')) return 'Manage applicant records';
-    if (t === 'Pre-Admission') return 'Manage admission processes';
+    if (t.includes('Dashboard')) return 'Monitor real-time admission metrics, program capacities, and applicant statistics';
+    if (t.includes('Applications')) return 'Review applicant submissions, rate interviews, and evaluate applicant profiles';
+    if (t === 'Pre-Admission') return 'Evaluate exam scores, determine qualifications, and send admission notices';
     if (t.includes('Post-Admission')) return 'Manage admitted students';
-    if (t.includes('Settings')) return 'System configurations and preferences';
+    if (t.includes('Settings')) return 'Configure academic cycles, program limits, institutes, and admission policies';
     return 'Overview and management controls';
   };
 

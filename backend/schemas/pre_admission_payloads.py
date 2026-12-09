@@ -97,8 +97,17 @@ class EncodeScorePayload(BasePayload):
     interviewer: Optional[str] = None
 
 class UpdateInterviewStatusPayload(BasePayload):
-    status: str
+    interviewStatus: Optional[str] = None
+    status: Optional[str] = None
     interviewDate: Optional[str] = None
+
+    @model_validator(mode="after")
+    def resolve_interview_status(self):
+        resolved_status = self.interviewStatus or self.status
+        if not resolved_status:
+            raise ValueError("interviewStatus is required")
+        self.interviewStatus = resolved_status
+        return self
 
 class BulkUpdateStatusPayload(BasePayload):
     applicantIds: List[str]
@@ -205,7 +214,7 @@ class SetApplicantTypePayload(BasePayload):
     applicantType: str
 
 class AdmissionDecisionPayload(BasePayload):
-    applicantId: str
+    applicantId: Optional[str] = None
     isAccepted: bool
 
 class AcceptOfferPayload(BasePayload):

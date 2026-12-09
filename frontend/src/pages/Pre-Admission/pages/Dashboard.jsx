@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState, useMemo } from "react";
 import api from "../../../services/api.js";
-import { FaUser, FaUserCheck, FaClock, FaMapMarkerAlt, FaUniversity, FaChartLine } from "react-icons/fa";
-import { Eye, MessageSquare, ArrowRight } from "lucide-react";
+import { FaUser, FaUserCheck, FaClock, FaUniversity, FaChartLine } from "react-icons/fa";
 import { Chart, ArcElement, BarElement, CategoryScale, LinearScale, Tooltip, Legend, DoughnutController, BarController, LineElement, PointElement, LineController, Filler } from "chart.js";
 import { PageLoader } from "../components/Loaders.jsx";
 Chart.register(ArcElement, BarElement, CategoryScale, LinearScale, Tooltip, Legend, DoughnutController, BarController, LineElement, PointElement, LineController, Filler);
@@ -9,9 +8,11 @@ Chart.register(ArcElement, BarElement, CategoryScale, LinearScale, Tooltip, Lege
 export default function Dashboard({ navigateToTab, navigationState }) {
   const pieChartRef = useRef(null);
   const barChartRef = useRef(null);
+  const timelineChartRef = useRef(null);
 
   const pieChartInstance = useRef(null);
   const barChartInstance = useRef(null);
+  const timelineChartInstance = useRef(null);
 
   const [barChartCount, setBarChartCount] = useState(0);
 
@@ -90,11 +91,13 @@ export default function Dashboard({ navigateToTab, navigationState }) {
             const appType = app.applicantType || app.profile?.appDetails?.applicantType || app.type || "N/A";
             const city = app.presentCity || app.profile?.personal?.presAddress?.city || app.location || "N/A";
             const applyDate = app.createdAt ? new Date(app.createdAt).toISOString().split('T')[0] : (app.date || "N/A");
-            const hasFinishedInterview = (actualStatus !== 'For Interview') && (
-              app.isInterviewed === true ||
-              app.interviewStatus === 'Passed' ||
-              app.interviewStatus === 'Failed' ||
-              (app.interviewScore !== undefined && app.interviewScore !== null && app.interviewScore > 0)
+            const isWaived = app.isInterviewWaived === true || app.isInterviewWaived === "true";
+            const isInterviewedFlag = app.isInterviewed === true || app.isInterviewed === "true";
+            const hasFinishedInterview = isWaived ? isInterviewedFlag : (
+              isInterviewedFlag ||
+              app.interviewStatus === "Passed" ||
+              app.interviewStatus === "Failed" ||
+              (app.interviewScore !== undefined && app.interviewScore !== null && Number(app.interviewScore) > 0)
             );
 
             const firstChoice = app.profile?.appDetails?.firstChoice || app.firstChoice || "N/A";
@@ -102,7 +105,7 @@ export default function Dashboard({ navigateToTab, navigationState }) {
 
             let slotStatus = app.slotStatus || "Pending";
             let admStatus = app.admissionStatus || app.status || "Pending";
-            if (!["Admitted", "Accepted", "Forfeit", "Forfeited"].includes(slotStatus)) {
+            if (!["Admitted", "Accepted", "Confirmed", "Waitlisted", "Forfeit", "Forfeited"].includes(slotStatus)) {
               if (["Admitted", "Confirmed", "Enrolled", "Advising Completed"].includes(admStatus) || app.status === "Enrolled") {
                 slotStatus = "Admitted";
               } else if (["Forfeit", "Forfeited"].includes(admStatus)) {
@@ -117,10 +120,13 @@ export default function Dashboard({ navigateToTab, navigationState }) {
               rawId: app._id || app.id,
               name: fullName, type: appType.toUpperCase(), location: city.toUpperCase(),
               date: applyDate, status: actualStatus, isInterviewed: hasFinishedInterview,
-              admissionRemarks: app.admissionStatus || app.status,
+              admissionRemarks: app.admissionRemarks || app.admissionStatus || app.status,
               admissionStatus: app.admissionStatus,
+              enrollmentStatus: app.enrollmentStatus || "",
               interviewStatus: app.interviewStatus,
               interviewScore: app.interviewScore,
+              isInterviewWaived: isWaived,
+              institute: app.institute || "",
               examStatus: app.examStatus,
               examScore: app.examScore,
               isExamined: app.isExamined === true,
@@ -177,11 +183,13 @@ export default function Dashboard({ navigateToTab, navigationState }) {
             const appType = app.applicantType || app.profile?.appDetails?.applicantType || app.type || "N/A";
             const city = app.presentCity || app.profile?.personal?.presAddress?.city || app.location || "N/A";
             const applyDate = app.createdAt ? new Date(app.createdAt).toISOString().split('T')[0] : (app.date || "N/A");
-            const hasFinishedInterview = (actualStatus !== 'For Interview') && (
-              app.isInterviewed === true ||
-              app.interviewStatus === 'Passed' ||
-              app.interviewStatus === 'Failed' ||
-              (app.interviewScore !== undefined && app.interviewScore !== null && app.interviewScore > 0)
+            const isWaived = app.isInterviewWaived === true || app.isInterviewWaived === "true";
+            const isInterviewedFlag = app.isInterviewed === true || app.isInterviewed === "true";
+            const hasFinishedInterview = isWaived ? isInterviewedFlag : (
+              isInterviewedFlag ||
+              app.interviewStatus === "Passed" ||
+              app.interviewStatus === "Failed" ||
+              (app.interviewScore !== undefined && app.interviewScore !== null && Number(app.interviewScore) > 0)
             );
 
             const firstChoice = app.profile?.appDetails?.firstChoice || app.firstChoice || "N/A";
@@ -189,7 +197,7 @@ export default function Dashboard({ navigateToTab, navigationState }) {
 
             let slotStatus = app.slotStatus || "Pending";
             let admStatus = app.admissionStatus || app.status || "Pending";
-            if (!["Admitted", "Accepted", "Forfeit", "Forfeited"].includes(slotStatus)) {
+            if (!["Admitted", "Accepted", "Confirmed", "Waitlisted", "Forfeit", "Forfeited"].includes(slotStatus)) {
               if (["Admitted", "Confirmed", "Enrolled", "Advising Completed"].includes(admStatus) || app.status === "Enrolled") {
                 slotStatus = "Admitted";
               } else if (["Forfeit", "Forfeited"].includes(admStatus)) {
@@ -204,10 +212,13 @@ export default function Dashboard({ navigateToTab, navigationState }) {
               rawId: app._id || app.id,
               name: fullName, type: appType.toUpperCase(), location: city.toUpperCase(),
               date: applyDate, status: actualStatus, isInterviewed: hasFinishedInterview,
-              admissionRemarks: app.admissionStatus || app.status,
+              admissionRemarks: app.admissionRemarks || app.admissionStatus || app.status,
               admissionStatus: app.admissionStatus,
+              enrollmentStatus: app.enrollmentStatus || "",
               interviewStatus: app.interviewStatus,
               interviewScore: app.interviewScore,
+              isInterviewWaived: isWaived,
+              institute: app.institute || "",
               examStatus: app.examStatus,
               examScore: app.examScore,
               isExamined: app.isExamined === true,
@@ -264,13 +275,55 @@ export default function Dashboard({ navigateToTab, navigationState }) {
     });
   }, [applicants, publicSettings]);
 
-  const totalApplicants = backendStats?.totalApplicants ?? filteredDashboardApplicants.length;
-  
-  const recentApplicants = useMemo(() => {
-    return filteredDashboardApplicants.filter(a => a.status === "For Interview");
-  }, [filteredDashboardApplicants]);
+  const isApplicantAdmitted = (app) => {
+    const slot = (app.slotStatus || "").toString().trim().toLowerCase();
+    const admissionStatus = (app.admissionStatus || "").toString().trim().toLowerCase();
+    const status = (app.status || "").toString().trim().toLowerCase();
+    const remarks = (app.admissionRemarks || "").toString().trim().toLowerCase();
+    const enrollmentStatus = (app.enrollmentStatus || "").toString().trim().toLowerCase();
 
-  const forInterviewCount = backendStats?.forInterviewCount ?? recentApplicants.length;
+    return (
+      slot === "admitted" || slot === "accepted" ||
+      admissionStatus === "admitted" || admissionStatus === "confirmed" || admissionStatus === "accepted" ||
+      admissionStatus === "enrolled" || admissionStatus === "advising completed" ||
+      status === "admitted" || status === "confirmed" || status === "accepted" ||
+      status === "enrolled" || status === "advising completed" ||
+      remarks === "admitted" || remarks === "accepted" ||
+      enrollmentStatus === "admitted" || enrollmentStatus === "enrolled" || enrollmentStatus === "confirmed"
+    );
+  };
+
+  const isAppWaivedFromInterview = (app) => {
+    if (app.isInterviewWaived === true || app.isInterviewWaived === "true") return true;
+    const applicantInstitute = (app.institute || "").trim().toLowerCase();
+    if (!applicantInstitute) return false;
+
+    const institute = (publicSettings?.institutes || []).find(item =>
+      (item.abbreviation || "").trim().toLowerCase() === applicantInstitute ||
+      (item.name || "").trim().toLowerCase() === applicantInstitute ||
+      String(item._id || "").toLowerCase() === applicantInstitute
+    );
+    return Boolean(institute && (institute.requiresInterview === false || institute.hasInterview === false));
+  };
+
+  const isApplicantForInterview = (app) => {
+    if (isApplicantAdmitted(app)) return false;
+    const slot = (app.slotStatus || "").toString().trim().toLowerCase();
+    if (slot === "forfeit" || slot === "forfeited") return false;
+    if (isAppWaivedFromInterview(app)) return false;
+    if (app.isInterviewed) return false;
+
+    const admissionStatus = (app.admissionStatus || "").toString().trim().toLowerCase();
+    if (admissionStatus === "passed" || admissionStatus === "failed" || admissionStatus === "rejected") return false;
+
+    const status = (app.status || "").toString().trim().toLowerCase();
+    if (status === "passed" || status === "failed" || status === "rejected") return false;
+
+    return true;
+  };
+
+  const totalApplicants = backendStats?.totalApplicants ?? filteredDashboardApplicants.length;
+  const forInterviewCount = backendStats?.forInterviewCount ?? filteredDashboardApplicants.filter(isApplicantForInterview).length;
 
   const normalizeAdmissionRemark = (status) => {
     const normalized = (status || "Pending").toString().trim().toUpperCase();
@@ -458,9 +511,88 @@ export default function Dashboard({ navigateToTab, navigationState }) {
       });
     }
 
+    const validDates = filteredDashboardApplicants
+      .map(app => new Date(app.date))
+      .filter(date => !Number.isNaN(date.getTime()));
+
+    let chartLabels = [];
+    const monthlyApplicants = {};
+
+    if (validDates.length === 0) {
+      chartLabels = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+      chartLabels.forEach(month => { monthlyApplicants[month] = 0; });
+    } else {
+      const minDate = new Date(Math.min(...validDates));
+      const maxDate = new Date(Math.max(...validDates));
+      const currentDate = new Date(minDate.getFullYear(), minDate.getMonth(), 1);
+      const endDate = new Date(maxDate.getFullYear(), maxDate.getMonth(), 1);
+
+      while (currentDate <= endDate) {
+        const monthYear = currentDate.toLocaleString("default", { month: "short", year: "numeric" });
+        chartLabels.push(monthYear);
+        monthlyApplicants[monthYear] = 0;
+        currentDate.setMonth(currentDate.getMonth() + 1);
+      }
+    }
+
+    filteredDashboardApplicants.forEach(app => {
+      if (!app.date || app.date === "N/A") return;
+      const date = new Date(app.date);
+      if (Number.isNaN(date.getTime())) return;
+      const month = validDates.length === 0
+        ? date.toLocaleString("default", { month: "short" })
+        : date.toLocaleString("default", { month: "short", year: "numeric" });
+      if (monthlyApplicants[month] !== undefined) monthlyApplicants[month] += 1;
+    });
+
+    if (timelineChartInstance.current) timelineChartInstance.current.destroy();
+    if (timelineChartRef.current) {
+      timelineChartInstance.current = new Chart(timelineChartRef.current, {
+        type: "line",
+        data: {
+          labels: chartLabels,
+          datasets: [{
+            label: "Applications",
+            data: chartLabels.map(month => monthlyApplicants[month]),
+            borderColor: "#2e522a",
+            backgroundColor: "rgba(46, 82, 42, 0.08)",
+            borderWidth: 2,
+            pointBackgroundColor: "#2e522a",
+            pointBorderColor: "#fff",
+            pointBorderWidth: 2,
+            pointRadius: 4,
+            fill: true,
+            tension: 0.4
+          }]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          scales: {
+            y: {
+              beginAtZero: true,
+              ticks: { stepSize: 1, color: "#9ca3af", font: { size: 11 } },
+              grid: { color: "#f3f4f6" },
+              border: { display: false }
+            },
+            x: {
+              ticks: { color: "#6b7280", font: { size: 11 } },
+              grid: { display: false },
+              border: { display: false }
+            }
+          },
+          plugins: {
+            legend: { display: false },
+            tooltip: { callbacks: { title: items => items[0]?.label || "" } }
+          }
+        }
+      });
+    }
+
     return () => {
       if (pieChartInstance.current) pieChartInstance.current.destroy();
       if (barChartInstance.current) barChartInstance.current.destroy();
+      if (timelineChartInstance.current) timelineChartInstance.current.destroy();
     };
   }, [filteredDashboardApplicants, loading, userInstitute, publicSettings]);
 
@@ -533,82 +665,16 @@ export default function Dashboard({ navigateToTab, navigationState }) {
         </div>
 
 
-        {/* Bottom Section - Normal Admin For Interview Table */}
-        <div className="bg-white rounded-xl border border-gray-100 shadow-sm overflow-hidden mb-6">
-          {/* Table Header */}
-          <div className="px-5 py-4 border-b border-gray-100 flex justify-between items-center">
-            <div className="flex items-center gap-2">
-              <span className="text-sm font-semibold text-gray-800">For Interview</span>
-              <span className="bg-white text-[#2e522a] text-xs font-semibold px-2 py-0.5 rounded-full">
-                {recentApplicants.length}
-              </span>
-            </div>
-            <button
-              onClick={() => navigateToTab('pre-admission-applications')}
-              className="flex items-center gap-1 text-xs font-medium text-[#2e522a] hover:underline transition"
-            >
-              View All <ArrowRight size={12} />
-            </button>
+        {/* Bottom Section - Monthly Applicant Trend */}
+        <div className="bg-white rounded-xl border border-gray-100 shadow-sm p-5 mb-6">
+          <div className="flex justify-between items-center mb-3">
+            <SectionLabel icon={<FaChartLine className="text-[#2e522a]" />} label="Monthly Applicant Trend" />
+            <span className="text-xs font-semibold text-[#2e522a] bg-[#E4F6E2] px-2.5 py-1 rounded-md">
+              IITI Programs
+            </span>
           </div>
-
-          {/* Table */}
-          <div className="overflow-x-auto">
-            <table className="w-full text-left">
-              <thead>
-                <tr className="bg-[#E4F6E2] text-[#2e522a] text-[11px] font-semibold uppercase tracking-wide">
-                  <th className="px-5 py-3">ID</th>
-                  <th className="px-5 py-3">Name</th>
-                  <th className="px-5 py-3">Type</th>
-                  <th className="px-5 py-3">Location</th>
-                  <th className="px-5 py-3">Date Applied</th>
-                  <th className="px-5 py-3">Status</th>
-                  <th className="px-5 py-3 text-center">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-gray-50">
-                {loading ? (
-                  <tr>
-                    <td colSpan="7" className="px-5 py-16">
-                      <div className="flex flex-col items-center justify-center space-y-3">
-                        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-[#376e35]"></div>
-                        <span className="text-gray-500 font-medium">Loading applicants...</span>
-                      </div>
-                    </td>
-                  </tr>
-                ) : recentApplicants.length > 0 ? (
-                  recentApplicants.map((app) => (
-                    <tr key={app.rawId} className="hover:bg-gray-50/70 transition-colors">
-                      <td className="px-[14px] py-[6px] text-[12px] text-gray-600 text-left">{app.id}</td>
-                      <td className="px-[14px] py-[6px] text-[12px] text-gray-800 text-left uppercase">{app.name}</td>
-                      <td className="px-[14px] py-[6px] text-[12px] text-gray-600 text-left">{app.type}</td>
-                      <td className="px-[14px] py-[6px] text-[12px] text-gray-600 text-left">{app.location}</td>
-                      <td className="px-[14px] py-[6px] text-[12px] text-gray-600 text-left">{app.date}</td>
-                      <td className="px-[14px] py-[6px] text-[12px] text-gray-600 text-left">
-                        <span className={`px-2 py-1.5 rounded-md text-[9px] font-extrabold uppercase tracking-wide border 
-                        ${app.status === 'Passed' ? 'bg-green-100 text-[#376e35] border-green-200' :
-                            app.status === 'Failed' ? 'bg-red-100 text-red-700 border-red-200' :
-                              'bg-yellow-100 text-yellow-700 border-yellow-200'
-                          }`}>
-                          {app.status}
-                        </span>
-                      </td>
-                      <td className="px-5 py-3">
-                        <div className="flex items-center justify-center gap-2">
-                          <ActionBtn title="View Details" onClick={() => navigateToTab('pre-admission-applications', { applicantId: app.rawId })} color="blue">
-                            <Eye size={13} />
-                          </ActionBtn>
-                          <ActionBtn title={isArchiveMode ? "View Interview" : "Interview"} onClick={() => navigateToTab('pre-admission-applications', { applicantId: app.rawId, openInterview: true })} color="amber">
-                            <MessageSquare size={13} />
-                          </ActionBtn>
-                        </div>
-                      </td>
-                    </tr>
-                  ))
-                ) : (
-                  <tr><td colSpan="7" className="px-5 py-10 text-center text-sm text-gray-400">No applicants pending interview.</td></tr>
-                )}
-              </tbody>
-            </table>
+          <div className="h-72 mt-3">
+            {loading ? <ChartSkeleton /> : <canvas ref={timelineChartRef} />}
           </div>
         </div>
       </main>
@@ -662,21 +728,5 @@ function ChartSkeleton() {
         <div className="h-3 bg-gray-100 rounded animate-pulse w-2/3 mx-auto" />
       </div>
     </div>
-  );
-}
-
-function ActionBtn({ children, onClick, title, color }) {
-  const colorMap = {
-    blue: "bg-blue-50 hover:bg-blue-100 text-blue-600 border-blue-100",
-    amber: "bg-amber-50 hover:bg-amber-100 text-amber-600 border-amber-100",
-  };
-  return (
-    <button
-      onClick={onClick}
-      title={title}
-      className={`w-7 h-7 flex items-center justify-center rounded-lg border transition-colors ${colorMap[color]}`}
-    >
-      {children}
-    </button>
   );
 }
