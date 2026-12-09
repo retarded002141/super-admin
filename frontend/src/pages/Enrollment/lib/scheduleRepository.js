@@ -33,6 +33,21 @@ export function formatAcademicYear(value) {
   return academicYear.replace(/\s*-\s*/g, " - ");
 }
 
+export function formatAcademicTermSchoolYear(term) {
+  if (!term || typeof term !== "object") return "";
+
+  const rawAcademicYear = String(term.academicYear || term.schoolYear || "")
+    .trim()
+    .replace(/\s+(?:1st|2nd|first|second)\s+semester$/i, "")
+    .replace(/\s+summer(?:\s+term)?$/i, "")
+    .replace(/\s*-\s*/g, "-")
+    .trim();
+  const rawSemester = term.semester || term.activeSemesterShort || term.semesterShort || "";
+  const formattedSemester = formatSemester(rawSemester);
+
+  return [rawAcademicYear, formattedSemester].filter(Boolean).join(" ");
+}
+
 export function normalizeActiveAcademicTerm(data) {
   if (!data || typeof data !== "object") {
     return { semester: "", schoolYear: "" };

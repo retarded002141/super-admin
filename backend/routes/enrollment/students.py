@@ -2,9 +2,9 @@ from copy import deepcopy
 import re
 from fastapi import APIRouter, Body, Request
 from .core import clean_document, fail, id_filter, number, require, respond, semester, text, utcnow
-from .services.enrollment import (ARRAY_FIELDS, BOOL_FIELDS, active_records, applicant_identifier, batch,
+from .services.enrollment import (ARRAY_FIELDS, BOOL_FIELDS, active_records, active_school_year, applicant_identifier, batch,
     applicant_only_record, boolean, digits, find_applicant, identifiers_match, mark_advised, normalize_student,
-    person_name, plan_enrollment, save_enrollment)
+    person_name, plan_enrollment, save_enrollment, sync_students_school_year)
 from .services.sections import (SectionGroups, add_student, persist_plan, section_name,
                                 sync_all, sync_student_changes)
 from .services.archives import archive_schedules, find_classes
@@ -28,6 +28,7 @@ def list_students(request: Request):
             query['$and'].append(clause)
     with store.write():
         mark_advised(store)
+        sync_students_school_year(store)
         students = list(store['students'].find(query).sort('createdAt', -1))
         schedules = list(store['schedules'].find({}).sort([('generated_at', -1), ('createdAt', -1)]))
         archive_schedules(store, students, schedules)
@@ -83,13 +84,26 @@ def sections(request: Request):
     return respond(sorted({text(s) for s in request.app.state.store['students'].distinct('section') if text(s)}))
 
 
+@router.post('/sync-school-year')
+def sync_school_year(request: Request):
+    store = request.app.state.store
+    with store.write():
+        school_year = active_school_year(store)
+        modified = sync_students_school_year(store)
+    return respond({'schoolYear': school_year, 'studentsUpdated': modified})
+
+
 @router.get('/section/{section}')
 def students_by_section(section: str, request: Request):
+    store = request.app.state.store
     query = {'section': section_name(section)}
     for field in ['year', 'semester']:
         if request.query_params.get(field):
             query[field] = request.query_params[field]
-    return respond(list(request.app.state.store['students'].find(query)))
+    with store.write():
+        sync_students_school_year(store)
+        students = list(store['students'].find(query))
+    return respond(students)
 
 
 @router.post('/batch-enroll-preview')
@@ -184,10 +198,14 @@ def import_students(request: Request, body: dict = Body(...)):
         if not to_import and blocked:
             fail(409, 'Import Blocked: All students in this section already exist', blockReason='all_students_exist', blocked=blocked)
         groups = SectionGroups(store)
+        current_school_year = active_school_year(store)
         for student in to_import:
             chosen = groups.choose(student)
             add_student(chosen, student['status'])
-            student.update(section=chosen['section'], createdAt=utcnow(), updatedAt=utcnow())
+            updates = {'section': chosen['section'], 'createdAt': utcnow(), 'updatedAt': utcnow()}
+            if current_school_year:
+                updates['schoolYear'] = current_school_year
+            student.update(updates)
         if to_import:
             store['students'].insert_many(to_import, ordered=True)
             persist_plan(store, groups)

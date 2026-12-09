@@ -27,6 +27,37 @@ def boolean(value):
     return value is True or text(value).lower() in {'true', '1', 'yes'}
 
 
+def active_school_year(store):
+    term_doc = (
+        store['globalsettings'].find_one({'_id': 'GLOBAL_ACADEMIC_TERM'})
+        or store['globalsettings'].find_one({'settingKey': 'academic_term'})
+        or store['systemsettings'].find_one({'systemName': 'BTECH - IITI Pre-Admission System'})
+    )
+    if not term_doc:
+        return ''
+    raw_year = text(term_doc.get('academicYear') or term_doc.get('schoolYear'))
+    raw_year = re.sub(r'\s+(?:1st|2nd|first|second)\s+semester$', '', raw_year, flags=re.I)
+    raw_year = re.sub(r'\s+summer(?:\s+term)?$', '', raw_year, flags=re.I)
+    raw_year = re.sub(r'\s*-\s*', '-', raw_year).strip()
+    raw_sem = text(term_doc.get('semester') or term_doc.get('semesterShort') or term_doc.get('activeSemesterShort'))
+    if raw_sem:
+        lower_sem = raw_sem.lower()
+        if 'semester' not in lower_sem and 'summer' not in lower_sem:
+            raw_sem = f'{raw_sem} Semester'
+    return ' '.join(part for part in (raw_year, raw_sem) if part)
+
+
+def sync_students_school_year(store):
+    current_school_year = active_school_year(store)
+    if not current_school_year:
+        return 0
+    result = store['students'].update_many(
+        {'schoolYear': {'$ne': current_school_year}},
+        {'$set': {'schoolYear': current_school_year, 'updatedAt': utcnow()}},
+    )
+    return result.modified_count
+
+
 def normalize_student(raw, imported=False):
     raw = clean_document(raw)
     result = {}
@@ -225,6 +256,9 @@ def plan_enrollment(store, found, groups, selected=None, direct=False):
         chosen['totalCapacity'] = max(number(chosen.get('totalCapacity')), chosen['blockCapacity'] + number(chosen.get('irregularCapacity')))
         add_student(chosen, 'Block')
         base['section'] = chosen['section']
+    current_school_year = active_school_year(store)
+    if current_school_year:
+        base['schoolYear'] = current_school_year
     base['updatedAt'] = utcnow()
     if not found.get('isAdvisingRecord'):
         base['createdAt'] = utcnow()
@@ -276,12 +310,13 @@ def save_enrollment(store, found, plan, groups):
     student = plan['student']
     previous = found['applicant'] if found.get('isAdvisingRecord') else {}
     if found.get('isAdvisingRecord'):
+        extra_fields = ['schoolYear'] if student.get('schoolYear') else []
         if text(student.get('status')).lower() == 'block':
-            fields = {key: student.get(key) for key in ['year', 'semester', 'section', 'status', 'subjects', 'updatedAt']}
+            fields = {key: student.get(key) for key in ['year', 'semester', 'section', 'status', 'subjects', *extra_fields, 'updatedAt']}
             unset = {key: '' for key in ARRAY_FIELDS}
             store['students'].update_one({'_id': previous['_id']}, {'$set': fields, '$unset': unset})
         else:
-            fields = {key: student.get(key, []) if key in ARRAY_FIELDS else student.get(key) for key in ['year', 'semester', 'section', 'status', *ARRAY_FIELDS, 'updatedAt']}
+            fields = {key: student.get(key, []) if key in ARRAY_FIELDS else student.get(key) for key in ['year', 'semester', 'section', 'status', *ARRAY_FIELDS, *extra_fields, 'updatedAt']}
             store['students'].update_one({'_id': previous['_id']}, {'$set': fields})
         student['_id'] = previous['_id']
     else:

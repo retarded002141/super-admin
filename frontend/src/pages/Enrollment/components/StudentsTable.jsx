@@ -8,6 +8,10 @@ import {
   buildStudentScheduleKeys,
   formatScheduleTimeRange,
 } from "../lib/scheduleUtils";
+import {
+  fetchActiveAcademicTerm,
+  formatAcademicTermSchoolYear,
+} from "../lib/scheduleRepository";
 import { getStudentSectionDisplay, getStudentYearDisplay } from "../utils/studentDisplay";
 import {
   isGradeFailed,
@@ -412,6 +416,7 @@ function StudentsTable({
   const [gradesLoading, setGradesLoading] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(initialPageSize);
+  const [activeTermSchoolYear, setActiveTermSchoolYear] = useState("");
 
   const studentList = useMemo(() => (Array.isArray(students) ? students : []), [students]);
   const closeDetailStudent = () => {
@@ -437,6 +442,32 @@ function StudentsTable({
       setRawSearchQuery("");
     }
   }, [detailStudent]);
+
+  useEffect(() => {
+    let isMounted = true;
+
+    fetchActiveAcademicTerm().then((term) => {
+      if (!isMounted) return;
+      const formatted = formatAcademicTermSchoolYear(term);
+      if (formatted) {
+        setActiveTermSchoolYear(formatted);
+      }
+    });
+
+    const handleTermUpdated = (event) => {
+      const formatted = formatAcademicTermSchoolYear(event?.detail);
+      if (formatted) {
+        setActiveTermSchoolYear(formatted);
+        api.post("/students/sync-school-year").catch(() => {});
+      }
+    };
+
+    window.addEventListener("academicTermUpdated", handleTermUpdated);
+    return () => {
+      isMounted = false;
+      window.removeEventListener("academicTermUpdated", handleTermUpdated);
+    };
+  }, []);
 
   const normalizeYearKey = (year) => {
     if (!year) return "1st";
@@ -920,7 +951,19 @@ function StudentsTable({
 
   const baseColumnCount = isPendingView ? 3 : 8;
   const columnCount = baseColumnCount + (showAuditColumns && !isPendingView ? 2 : 0);
-  const detailEntries = useMemo(() => getDetailEntries(detailStudent), [detailStudent]);
+  const isPendingModal = isPendingView || detailStudent?.status === "Pending";
+  const detailSchoolYear = !isPendingModal
+    ? activeTermSchoolYear || detailStudent?.schoolYear
+    : detailStudent?.schoolYear;
+
+  const detailEntries = useMemo(() => {
+    if (!detailStudent) return [];
+    const displayStudent =
+      !isPendingModal && detailSchoolYear
+        ? { ...detailStudent, schoolYear: detailSchoolYear }
+        : detailStudent;
+    return getDetailEntries(displayStudent);
+  }, [detailStudent, isPendingModal, detailSchoolYear]);
 
   const filteredRawEntries = useMemo(() => {
     if (!rawSearchQuery.trim()) return detailEntries;
@@ -932,7 +975,6 @@ function StudentsTable({
     });
   }, [detailEntries, rawSearchQuery]);
 
-  const isPendingModal = isPendingView || detailStudent?.status === "Pending";
   const fullName = detailStudent
     ? isPendingModal
       ? detailStudent.applicant_name || `${detailStudent.firstName ?? ""} ${detailStudent.lastName ?? ""}`.trim() || "Applicant"
@@ -1246,7 +1288,7 @@ function StudentsTable({
                         <DataField label="year" value={getStudentYearDisplay(detailStudent)} />
                         <DataField label="section" value={getStudentSectionDisplay(detailStudent)} />
                         <DataField label="semester" value={detailStudent.semester} />
-                        <DataField label="schoolYear" value={detailStudent.schoolYear} />
+                        <DataField label="schoolYear" value={detailSchoolYear} />
                         <DataField label="status" value={detailStudent.status} />
                         <DataField label="applicantType" value={detailStudent.applicantType} />
                       </div>
