@@ -3,7 +3,7 @@ import re
 from fastapi import APIRouter, Body, Request
 from .core import clean_document, fail, id_filter, number, require, respond, semester, text, utcnow
 from .services.enrollment import (ARRAY_FIELDS, BOOL_FIELDS, active_records, applicant_identifier, batch,
-    applicant_only_record, digits, find_applicant, identifiers_match, mark_advised, normalize_student,
+    applicant_only_record, boolean, digits, find_applicant, identifiers_match, mark_advised, normalize_student,
     person_name, plan_enrollment, save_enrollment)
 from .services.sections import (SectionGroups, add_student, persist_plan, section_name,
                                 sync_all, sync_student_changes)
@@ -57,6 +57,8 @@ def applicants(request: Request):
                 **({'studentNumber': person['studentNumber']} if existing else {}),
                 'applicant_name': person_name(person), 'status': text(record.get('status', person.get('status'))),
                 'year': text(record.get('year')), 'section': text(record.get('section')), 'semester': text(record.get('semester')),
+                'gender': text(person.get('gender', person.get('sex'))),
+                **{key: boolean(person.get(key)) for key in BOOL_FIELDS},
                 'isIrregular': text(record.get('status')).lower() == 'irregular', 'isAdvisingRecord': True}
     for applicant in store['applicants'].find({}):
         record = next((r for r in records if identifiers_match(r.get('applicantID'), applicant_identifier(applicant))), None)

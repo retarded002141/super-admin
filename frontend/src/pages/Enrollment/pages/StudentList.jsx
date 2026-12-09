@@ -13,12 +13,23 @@ const YEAR_OPTIONS = ["All Year", "First Year", "Second Year", "Third Year", "Fo
 const STATUS_OPTIONS = ["To Be Enrolled", "All Registered", "Block", "Irregular"];
 const SORT_OPTIONS = ["Student Number ↑", "Student Number ↓", "Most Recent", "Oldest"];
 const OTHER_STATUS_OPTIONS = [
-  { label: "4Ps", field: "fourPs" },
-  { label: "Solo Parent", field: "soloParent" },
-  { label: "Indigenous", field: "indigenous" },
-  { label: "PWD", field: "disability" },
+  { key: "fourPs", label: "4Ps", type: "boolean", field: "fourPs" },
+  { key: "soloParent", label: "Solo Parent", type: "boolean", field: "soloParent" },
+  { key: "indigenous", label: "Indigenous", type: "boolean", field: "indigenous" },
+  { key: "disability", label: "PWD", type: "boolean", field: "disability" },
+  { key: "male", label: "Male", type: "gender", value: "male" },
+  { key: "female", label: "Female", type: "gender", value: "female" },
 ];
+const GENDER_FILTER_KEYS = new Set(["male", "female"]);
 const YEAR_MAP = { "First Year": "1", "Second Year": "2", "Third Year": "3", "Fourth Year": "4" };
+
+function matchesGenderFilter(student, expectedGender) {
+  const normalized = String(student?.gender ?? student?.sex ?? "").trim().toLowerCase();
+  if (!normalized) return false;
+  if (expectedGender === "male") return normalized === "male" || normalized === "m";
+  if (expectedGender === "female") return normalized === "female" || normalized === "f";
+  return normalized === expectedGender;
+}
 
 function FilterSelect({ label, value, onChange, options }) {
   const active = !value.startsWith("All");
@@ -92,8 +103,16 @@ function StudentList() {
     }
 
     if (selectedOtherStatuses.length > 0) {
+      const selectedOptions = OTHER_STATUS_OPTIONS.filter((option) =>
+        selectedOtherStatuses.includes(option.key)
+      );
       result = result.filter((student) =>
-        selectedOtherStatuses.every((field) => student[field] === true)
+        selectedOptions.every((option) => {
+          if (option.type === "gender") {
+            return matchesGenderFilter(student, option.value);
+          }
+          return student[option.field] === true;
+        })
       );
     }
 
@@ -335,18 +354,25 @@ function StudentList() {
                 <span className="mr-1 text-[0.68rem] font-bold uppercase tracking-wide text-slate-500">
                   Other Status
                 </span>
-                {OTHER_STATUS_OPTIONS.map(({ label, field }) => {
-                  const isSelected = selectedOtherStatuses.includes(field);
+                {OTHER_STATUS_OPTIONS.map(({ key, label }) => {
+                  const isSelected = selectedOtherStatuses.includes(key);
                   return (
                     <button
-                      key={field}
+                      key={key}
                       type="button"
                       onClick={() =>
-                        setSelectedOtherStatuses((current) =>
-                          isSelected
-                            ? current.filter((selectedField) => selectedField !== field)
-                            : [...current, field]
-                        )
+                        setSelectedOtherStatuses((current) => {
+                          if (isSelected) {
+                            return current.filter((selectedKey) => selectedKey !== key);
+                          }
+                          if (GENDER_FILTER_KEYS.has(key)) {
+                            return [
+                              ...current.filter((selectedKey) => !GENDER_FILTER_KEYS.has(selectedKey)),
+                              key,
+                            ];
+                          }
+                          return [...current, key];
+                        })
                       }
                       aria-pressed={isSelected}
                       className={`shrink-0 rounded-lg border px-3.5 py-2 text-sm font-semibold transition ${isSelected
