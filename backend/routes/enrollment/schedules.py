@@ -16,7 +16,8 @@ def all_schedules(request: Request):
 
 @router.get('/conflicts')
 def conflicts(request: Request):
-    return respond(detect_conflicts(list(request.app.state.store['schedules'].find({}))))
+    store = request.app.state.store
+    return respond(detect_conflicts(list(store['schedules'].find({})), existing_sections=list(store['sections'].find({}))))
 
 
 @router.post('/schedulerequests')
@@ -28,6 +29,44 @@ def make_request(request: Request, body: dict = Body(...)):
     require(status in {'pending', 'approved', 'rejected'}, 'Invalid schedule request status')
     store = request.app.state.store
     with store.write():
+        all_schedules = list(store['schedules'].find({}))
+        sid_text = text(sid)
+        current_schedule = next((s for s in all_schedules if text(s.get('_id')) == sid_text), None)
+        candidate_schedule = {
+            **(current_schedule or {}),
+            **schedule,
+            '_id': current_schedule['_id'] if current_schedule else sid_text,
+        }
+        for idx, entry in enumerate(candidate_schedule.get('classes') or []):
+            start, end = parse_time(entry.get('startTime')), parse_time(entry.get('endTime'))
+            if start is not None and end is not None and start >= end:
+                subject = text(entry.get('subjectCode') or entry.get('subject_code')) or f'Class #{idx + 1}'
+                require(False, f'Invalid time range for {subject}: start time must be earlier than end time.')
+        candidate_schedules = [
+            candidate_schedule if text(s.get('_id')) == sid_text else s
+            for s in all_schedules
+        ]
+        if not current_schedule:
+            candidate_schedules.append(candidate_schedule)
+        existing_sections = list(store['sections'].find({}))
+        conflict_report = detect_conflicts(
+            candidate_schedules,
+            existing_sections=existing_sections,
+            always_include_schedule_ids={sid_text},
+        )
+        relevant_conflicts = [
+            conflict
+            for conflict in conflict_report.get('conflicts') or []
+            if sid_text in (conflict.get('scheduleIds') or [conflict.get('scheduleId')])
+        ]
+        if relevant_conflicts:
+            return respond(
+                {
+                    'message': relevant_conflicts[0]['message'],
+                    'conflicts': relevant_conflicts,
+                },
+                400,
+            )
         existing = store['schedulerequests'].find_one({'scheduleId': sid, 'status': 'pending'}, sort=[('created_at', -1)])
         payload = {'scheduleId': sid, 'schedule': schedule, 'section': text(schedule.get('section')), 'year': text(schedule.get('year')), 'updated_at': utcnow()}
         if existing:

@@ -94,15 +94,59 @@ def enrich(schedules, curricula):
     return result
 
 
-def detect_conflicts(schedules):
+def build_existing_section_lookup(sections):
+    names = set()
+    by_semester = {}
+    for item in sections or []:
+        year = text(item.get('year'))
+        sec = text(item.get('section'))
+        if not sec:
+            continue
+        label = (sec if not year or sec.startswith(year) else year + sec).strip().lower()
+        if not label:
+            continue
+        names.add(label)
+        sem_raw = text(item.get('semester'))
+        if sem_raw:
+            sem_key = term_key(sem_raw).lower()
+            by_semester.setdefault(sem_key, set()).add(label)
+    return names, by_semester
+
+
+def is_existing_section(section, sem, existing_names, by_semester):
+    sec_norm = text(section).lower()
+    if not sec_norm or sec_norm not in existing_names:
+        return False
+    sem_norm = term_key(sem).lower() if text(sem) else ''
+    if sem_norm and sem_norm in by_semester:
+        return sec_norm in by_semester[sem_norm]
+    return True
+
+
+def detect_conflicts(schedules, existing_sections=None, always_include_schedule_ids=None):
+    existing_names, by_semester = (
+        build_existing_section_lookup(existing_sections)
+        if existing_sections is not None
+        else (None, None)
+    )
+    always_include_ids = {text(sid) for sid in (always_include_schedule_ids or []) if text(sid)}
     sessions = []
     for schedule in schedules:
+        schedule_id = str(schedule.get('_id', ''))
+        sem_value = term_key(schedule.get('semester'))
         for index, entry in enumerate(schedule.get('classes') or []):
             start, end = parse_time(entry.get('startTime')), parse_time(entry.get('endTime'))
             if start is None or end is None or start >= end or not days(entry):
                 continue
-            sessions.append({'scheduleId': str(schedule.get('_id', '')), 'classIndex': index,
-                'section': section_label(schedule, entry), 'semester': term_key(schedule.get('semester')),
+            sec_value = section_label(schedule, entry)
+            if (
+                existing_names is not None
+                and schedule_id not in always_include_ids
+                and not is_existing_section(sec_value, sem_value, existing_names, by_semester)
+            ):
+                continue
+            sessions.append({'scheduleId': schedule_id, 'classIndex': index,
+                'section': sec_value, 'semester': sem_value,
                 'schoolYear': academic_key(schedule.get('academicYear', schedule.get('academic_year'))),
                 'subjectCode': text(entry.get('subjectCode')) or 'Unknown Subject',
                 'instructor': text(entry.get('profName', entry.get('profId', entry.get('instructor')))),
@@ -117,19 +161,24 @@ def detect_conflicts(schedules):
                 continue
             if not (left['start'] < right['end'] and right['start'] < left['end']):
                 continue
-            common_days = [day for day in left['days'] if day in right['days']]
+            right_days_lower = {day.lower() for day in right['days']}
+            common_days = [day for day in left['days'] if day.lower() in right_days_lower]
             for day in common_days:
                 for kind, field in [('section', 'section'), ('instructor', 'instructor'), ('room', 'room')]:
                     value = left[field]
-                    if value.lower() in invalid | ({'online'} if kind == 'room' else set()) or value.lower() != right[field].lower():
+                    left_norm = re.sub(r'\s+', ' ', value).strip().lower()
+                    right_norm = re.sub(r'\s+', ' ', right[field]).strip().lower()
+                    if left_norm in invalid | ({'online'} if kind == 'room' else set()) or left_norm != right_norm:
                         continue
-                    key = (kind, value.lower(), day, left['semester'], left['schoolYear'], left['scheduleId'], left['classIndex'], right['scheduleId'], right['classIndex'])
+                    key = (kind, left_norm, day.lower(), left['semester'], left['schoolYear'], left['scheduleId'], left['classIndex'], right['scheduleId'], right['classIndex'])
                     if key in seen:
                         continue
                     seen.add(key)
                     message = f"{kind.capitalize()} conflict: {value} has overlapping {left['subjectCode']} ({left['section']}) and {right['subjectCode']} ({right['section']}) classes on {day}, {display_time(max(left['start'], right['start']))} - {display_time(min(left['end'], right['end']))}."
                     conflicts.append({'type': kind, 'severity': 'error', 'day': day, 'scheduleId': left['scheduleId'],
-                        'section': left['section'], 'semester': left['semester'], 'schoolYear': left['schoolYear'],
+                        'scheduleIds': [left['scheduleId'], right['scheduleId']],
+                        'section': left['section'], 'sections': [left['section'], right['section']],
+                        'semester': left['semester'], 'schoolYear': left['schoolYear'],
                         field: value, 'subjectCodes': [left['subjectCode'], right['subjectCode']],
                         'classA': {k: left[k] for k in ['subjectCode', 'time', 'section']},
                         'classB': {k: right[k] for k in ['subjectCode', 'time', 'section']}, 'message': message})

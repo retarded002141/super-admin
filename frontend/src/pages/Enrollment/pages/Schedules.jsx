@@ -7,7 +7,7 @@ import SelectField from "../components/ui/SelectField";
 import ActionButton from "../components/ui/ActionButton";
 import ScheduleSummaryCard from "../components/ui/ScheduleSummaryCard";
 import ScheduleTable from "../components/ScheduleTable";
-import { fetchSchedulePageData, fetchScheduleConflicts, fetchScheduleRequests, findPendingRequestForSection, createScheduleRequest, normalizeActiveAcademicTerm } from "../lib/scheduleRepository";
+import { fetchSchedulePageData, fetchScheduleConflicts, fetchScheduleRequests, findPendingRequestForSection, createScheduleRequest, normalizeActiveAcademicTerm, detectScheduleRowConflicts, filterRowsForExistingSections } from "../lib/scheduleRepository";
 
 const EDITABLE_ROW_FIELDS = [
   "days",
@@ -51,16 +51,23 @@ function buildBaselineFromRows(rows) {
   }, {});
 }
 
-function ScheduleStatusBar({ hasConflicts, message, description }) {
+function ScheduleStatusBar({ hasConflicts, message, description, items = [] }) {
   return (
     <div className={`rounded-xl border px-4 py-4  ${hasConflicts ? "border-rose-200 bg-rose-50" : "border-emerald-200 bg-emerald-50"}`}>
       <div className="flex items-start gap-3">
         <div className={`grid h-11 w-11 shrink-0 place-items-center rounded-full ${hasConflicts ? "bg-rose-100 text-rose-700" : "bg-emerald-100 text-emerald-800"}`}>
           <i className={`fa-solid ${hasConflicts ? "fa-triangle-exclamation" : "fa-circle-check"}`} />
         </div>
-        <div>
+        <div className="min-w-0 flex-1">
           <h3 className={`text-base font-semibold ${hasConflicts ? "text-rose-800" : "text-emerald-900"}`}>{message}</h3>
           <p className={`mt-1 text-sm ${hasConflicts ? "text-rose-700/80" : "text-emerald-800/80"}`}>{description}</p>
+          {hasConflicts && Array.isArray(items) && items.length > 0 ? (
+            <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-rose-700">
+              {items.map((item, index) => (
+                <li key={`${index}-${item}`}>{item}</li>
+              ))}
+            </ul>
+          ) : null}
         </div>
       </div>
     </div>
@@ -69,6 +76,7 @@ function ScheduleStatusBar({ hasConflicts, message, description }) {
 
 function Schedules() {
   const [rows, setRows] = useState([]);
+  const [existingSections, setExistingSections] = useState([]);
   const [filters, setFilters] = useState({ sections: [], semesters: [], schoolYears: [] });
   const [status, setStatus] = useState({ hasConflicts: false, message: "Loading schedules...", description: "Please wait while the schedule data is prepared." });
   const [conflicts, setConflicts] = useState([]);
@@ -95,6 +103,7 @@ function Schedules() {
       if (!isMounted) return;
 
       setRows(Array.isArray(data.rows) ? data.rows : []);
+      setExistingSections(Array.isArray(data.existingSections) ? data.existingSections : []);
       setFilters(data.filters ?? { sections: [], semesters: [], schoolYears: [] });
       setStatus(data.status ?? { hasConflicts: false, message: "No Schedule Conflicts Detected", description: "All assigned schedules passed validation." });
       setConflicts(data.conflicts ?? []);
@@ -227,13 +236,97 @@ function Schedules() {
   }, [visibleRows, scheduleRequests, selectedSection]);
   const hasPendingChanges = Object.keys(rowDraftChanges).length > 0;
 
+  const effectiveRows = useMemo(() => {
+    if (!editingEnabled || !editingRows) {
+      return rows;
+    }
+
+    const editedScheduleIds = new Set(
+      editingRows.map((row) => String(row.scheduleId ?? "").trim()).filter(Boolean)
+    );
+    const editedScopeKeys = new Set(
+      editingRows.map(
+        (row) =>
+          `${String(row.section ?? "").trim().toLowerCase()}::${String(row.semester ?? "").trim().toLowerCase()}::${String(row.schoolYear ?? "").trim().toLowerCase()}`
+      )
+    );
+
+    const otherRows = rows.filter((row) => {
+      const rowScheduleId = String(row.scheduleId ?? "").trim();
+      if (editedScheduleIds.size > 0 && rowScheduleId) {
+        return !editedScheduleIds.has(rowScheduleId);
+      }
+      const key = `${String(row.section ?? "").trim().toLowerCase()}::${String(row.semester ?? "").trim().toLowerCase()}::${String(row.schoolYear ?? "").trim().toLowerCase()}`;
+      return !editedScopeKeys.has(key);
+    });
+
+    return [...otherRows, ...editingRows];
+  }, [editingEnabled, editingRows, rows]);
+
+  const visibleRowIds = useMemo(
+    () => new Set(visibleRows.map((row) => String(row.id ?? ""))),
+    [visibleRows]
+  );
+
+  const editingConflicts = useMemo(() => {
+    if (!editingEnabled) return [];
+    const candidateRows = filterRowsForExistingSections(
+      effectiveRows,
+      existingSections.length > 0 ? existingSections : filters.sections,
+      visibleRowIds
+    );
+    return detectScheduleRowConflicts(candidateRows, visibleRowIds);
+  }, [editingEnabled, effectiveRows, existingSections, filters.sections, visibleRowIds]);
+
+  const rowConflictsMap = useMemo(() => {
+    const map = new Map();
+    editingConflicts.forEach((conflict) => {
+      (Array.isArray(conflict.rowIds) ? conflict.rowIds : []).forEach((rowId) => {
+        if (!visibleRowIds.has(rowId)) return;
+        const existing = map.get(rowId) ?? [];
+        existing.push(conflict);
+        map.set(rowId, existing);
+      });
+    });
+    return map;
+  }, [editingConflicts, visibleRowIds]);
+
+  const hasEditingConflicts = editingEnabled && editingConflicts.length > 0;
+  const getRowConflicts = (rowId) => rowConflictsMap.get(String(rowId ?? "")) ?? [];
+
   const activeStatus = useMemo(() => {
+    if (editingEnabled) {
+      const sectionLabel = selectedSection ? ` in Section ${selectedSection}` : "";
+      if (editingConflicts.length > 0) {
+        return {
+          hasConflicts: true,
+          message: `${editingConflicts.length} Schedule Conflict${editingConflicts.length > 1 ? "s" : ""} Detected${sectionLabel}`,
+          description: "Resolve all conflicts on the current schedule inputs before sending the request.",
+          items: editingConflicts.map((c) => c.message),
+        };
+      }
+
+      return {
+        hasConflicts: false,
+        message: `No Schedule Conflicts Detected${sectionLabel}`,
+        description: selectedSection
+          ? `All current schedule inputs for Section ${selectedSection} passed validation.`
+          : "All current schedule inputs passed validation.",
+        items: [],
+      };
+    }
+
     if (!Array.isArray(conflicts) || conflicts.length === 0) {
-      return status;
+      return { ...status, items: [] };
     }
 
     const filteredConflicts = conflicts.filter((c) => {
-      const sectionMatches = !selectedSection || String(c.section ?? "").toLowerCase() === selectedSection.toLowerCase();
+      const conflictSections = Array.isArray(c.sections)
+        ? c.sections
+        : [c.section, c.classA?.section, c.classB?.section].filter(Boolean);
+      const sectionMatches =
+        !selectedSection ||
+        conflictSections.some((sec) => String(sec ?? "").toLowerCase() === selectedSection.toLowerCase());
       const semesterMatches = !selectedSemester || String(c.semester ?? "").toLowerCase() === selectedSemester.toLowerCase();
       const schoolYearMatches = !selectedSchoolYear || String(c.schoolYear ?? "").toLowerCase() === selectedSchoolYear.toLowerCase();
       return sectionMatches && semesterMatches && schoolYearMatches;
@@ -244,7 +337,8 @@ function Schedules() {
       return {
         hasConflicts: true,
         message: `${filteredConflicts.length} Schedule Conflict${filteredConflicts.length > 1 ? "s" : ""} Detected${sectionLabel}`,
-        description: filteredConflicts.map((c) => c.message).join(" "),
+        description: "Review overlapping section, instructor, or room assignments.",
+        items: filteredConflicts.map((c) => c.message),
       };
     }
 
@@ -253,11 +347,12 @@ function Schedules() {
         hasConflicts: false,
         message: `No Schedule Conflicts Detected in Section ${selectedSection}`,
         description: `All assigned schedules for Section ${selectedSection} passed validation.`,
+        items: [],
       };
     }
 
-    return status;
-  }, [conflicts, selectedSection, selectedSemester, selectedSchoolYear, status]);
+    return { ...status, items: [] };
+  }, [editingEnabled, editingConflicts, conflicts, selectedSection, selectedSemester, selectedSchoolYear, status]);
 
     const pendingRowPayload = useMemo(
     () =>
@@ -357,6 +452,11 @@ function Schedules() {
   };
 
   const handleSaveChanges = async () => {
+    if (hasEditingConflicts) {
+      toast.error("Cannot send schedule request while schedule conflicts are detected.");
+      return;
+    }
+
     if (pendingRowPayload.length === 0) {
       return;
     }
@@ -400,6 +500,7 @@ function Schedules() {
       try {
         const refreshedData = await fetchSchedulePageData();
         setRows(Array.isArray(refreshedData.rows) ? refreshedData.rows : []);
+        setExistingSections(Array.isArray(refreshedData.existingSections) ? refreshedData.existingSections : []);
         setFilters(refreshedData.filters ?? { sections: [], semesters: [], schoolYears: [] });
       } catch (refreshError) {
         console.warn("Failed to refresh schedule page data:", refreshError);
@@ -414,7 +515,7 @@ function Schedules() {
       }
     } catch (error) {
       console.error("Failed to save schedule changes", error);
-      toast.error("Failed to send schedule request");
+      toast.error(error?.response?.data?.message || "Failed to send schedule request");
     } finally {
       setSavingChanges(false);
     }
@@ -443,6 +544,11 @@ function Schedules() {
   const handleEditAction = () => {
     if (!editingEnabled) {
       handleStartEdit();
+      return;
+    }
+
+    if (hasEditingConflicts) {
+      toast.error("Cannot send schedule request while schedule conflicts are detected.");
       return;
     }
 
@@ -506,6 +612,7 @@ function Schedules() {
             onRowChange={updateRow}
             isEditingEnabled={editingEnabled}
             isRowDirty={isRowDirty}
+            getRowConflicts={getRowConflicts}
           />
         </div>
 
@@ -534,10 +641,20 @@ function Schedules() {
         </div>
       </Panel>
 
-      <ScheduleStatusBar hasConflicts={activeStatus.hasConflicts} message={activeStatus.message} description={activeStatus.description} />
+      <ScheduleStatusBar
+        hasConflicts={activeStatus.hasConflicts}
+        message={activeStatus.message}
+        description={activeStatus.description}
+        items={activeStatus.items}
+      />
 
       <div className="flex flex-col gap-3 sm:flex-row sm:justify-end">
-        <ActionButton tone="outline" onClick={handleEditAction} disabled={savingChanges}>
+        <ActionButton
+          tone="outline"
+          onClick={handleEditAction}
+          disabled={savingChanges || hasEditingConflicts}
+          title={hasEditingConflicts ? "Resolve schedule conflicts before sending the request" : undefined}
+        >
           <i className="fa-regular fa-pen-to-square" />
           {editingEnabled ? "Send Request" : "Make Schedule Request"}
         </ActionButton>

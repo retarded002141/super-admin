@@ -167,8 +167,8 @@ function normalizeScheduleRequestRows(request, subjectCatalog = new Map()) {
       scheduleId: String(request?.scheduleId ?? ""),
       classIndex: index,
       section: getScheduleSection(schedule, classEntry),
-      semester: formatSemester(schedule.semester),
-      schoolYear: formatAcademicYear(schedule.academicYear ?? schedule.academic_year),
+      semester: formatSemester(schedule.semester ?? request?.semester),
+      schoolYear: formatAcademicYear(schedule.academicYear ?? schedule.academic_year ?? request?.academicYear ?? request?.academic_year),
       subjectCode,
       subjectTitle: classEntry.subjectTitle ?? classEntry.subjectName ?? catalogEntry?.title ?? "",
       units: Number(classEntry.units ?? catalogEntry?.units ?? 0),
@@ -228,6 +228,12 @@ export async function fetchSchedulePageData() {
   const schedules = Array.isArray(schedulesResponse.data) ? schedulesResponse.data : [];
   const curricula = Array.isArray(curriculaResponse?.data) ? curriculaResponse.data : [];
   const sectionOptions = [...new Set(sections.map(formatSectionOption).filter(Boolean))].sort(sortSectionOptions);
+  const existingSections = sections
+    .map((section) => ({
+      section: formatSectionOption(section),
+      semester: formatSemester(section?.semester),
+    }))
+    .filter((entry) => entry.section);
   const subjectCatalog = buildSubjectCatalog(curricula);
   const rows = normalizeScheduleRows(schedules, subjectCatalog);
   const scheduleSemesters = [
@@ -247,6 +253,7 @@ export async function fetchSchedulePageData() {
   return {
     rows,
     activeTerm,
+    existingSections,
     filters: {
       sections: sectionOptions,
       semesters: scheduleSemesters,
@@ -277,6 +284,204 @@ function parseMeridiemTimeToMinutes(value) {
   const normalizedHours = hours % 12;
   const twentyFourHour = meridiem === "PM" ? normalizedHours + 12 : normalizedHours;
   return twentyFourHour * 60 + minutes;
+}
+
+const INVALID_CONFLICT_VALUES = new Set(["", "tba", "unassigned", "none", "n/a"]);
+
+function normalizeConflictToken(value) {
+  return String(value ?? "").trim().replace(/\s+/g, " ").toLowerCase();
+}
+
+export function filterRowsForExistingSections(allRows, existingSections, alwaysIncludeRowIds = null) {
+  const rowList = Array.isArray(allRows) ? allRows : [];
+  const sectionList = Array.isArray(existingSections) ? existingSections : [];
+  const includeIds = alwaysIncludeRowIds
+    ? new Set(Array.isArray(alwaysIncludeRowIds) ? alwaysIncludeRowIds : [...alwaysIncludeRowIds])
+    : null;
+
+  const existingNames = new Set();
+  const bySemester = new Map();
+
+  for (const entry of sectionList) {
+    const secName = normalizeConflictToken(typeof entry === "string" ? entry : entry?.section);
+    if (!secName) continue;
+    existingNames.add(secName);
+
+    const semName = normalizeConflictToken(typeof entry === "string" ? "" : formatSemester(entry?.semester));
+    if (semName) {
+      if (!bySemester.has(semName)) {
+        bySemester.set(semName, new Set());
+      }
+      bySemester.get(semName).add(secName);
+    }
+  }
+
+  return rowList.filter((row) => {
+    if (!row) return false;
+    const rowId = String(row.id ?? "");
+    if (includeIds && includeIds.has(rowId)) {
+      return true;
+    }
+
+    const secName = normalizeConflictToken(row.section);
+    if (!secName || !existingNames.has(secName)) {
+      return false;
+    }
+
+    const semName = normalizeConflictToken(formatSemester(row.semester));
+    if (semName && bySemester.has(semName)) {
+      return bySemester.get(semName).has(secName);
+    }
+
+    return true;
+  });
+}
+
+export function detectScheduleRowConflicts(allRows, targetRowIds = null) {
+  const rowList = Array.isArray(allRows) ? allRows : [];
+  const targetIdSet = targetRowIds
+    ? new Set(Array.isArray(targetRowIds) ? targetRowIds : [...targetRowIds])
+    : null;
+
+  const conflicts = [];
+  const seenKeys = new Set();
+  const validSessions = [];
+
+  for (const row of rowList) {
+    if (!row) continue;
+
+    const rowId = String(row.id ?? "");
+    const isTarget = !targetIdSet || targetIdSet.has(rowId);
+    const subjectCode = String(row.subjectCode ?? "").trim() || "Unknown Subject";
+    const section = String(row.section ?? "").trim();
+    const semester = formatSemester(row.semester);
+    const schoolYear = formatAcademicYear(row.schoolYear);
+    const rowDays = normalizeDayList(Array.isArray(row.days) ? row.days : row.day ? [row.day] : []);
+    const start = parseMeridiemTimeToMinutes(row.timeStart);
+    const end = parseMeridiemTimeToMinutes(row.timeEnd);
+
+    if (start !== null && end !== null && start >= end) {
+      if (isTarget) {
+        conflicts.push({
+          type: "time",
+          severity: "error",
+          day: rowDays[0] ?? "",
+          scheduleId: String(row.scheduleId ?? ""),
+          scheduleIds: [String(row.scheduleId ?? "")],
+          section,
+          sections: section ? [section] : [],
+          semester,
+          schoolYear,
+          rowIds: [rowId],
+          subjectCodes: [subjectCode],
+          message: `Time conflict: ${subjectCode}${section ? ` (${section})` : ""} has an invalid time range (${row.timeStart} - ${row.timeEnd}). Start time must be earlier than end time.`,
+        });
+      }
+      continue;
+    }
+
+    if (start === null || end === null || rowDays.length === 0) {
+      continue;
+    }
+
+    validSessions.push({
+      id: rowId,
+      scheduleId: String(row.scheduleId ?? ""),
+      classIndex: row.classIndex,
+      section,
+      semester,
+      schoolYear,
+      subjectCode,
+      room: String(row.room ?? "").trim(),
+      instructor: String(row.instructor ?? "").trim(),
+      days: rowDays,
+      start,
+      end,
+    });
+  }
+
+  for (let i = 0; i < validSessions.length; i += 1) {
+    const left = validSessions[i];
+    for (let j = i + 1; j < validSessions.length; j += 1) {
+      const right = validSessions[j];
+
+      if (targetIdSet && !targetIdSet.has(left.id) && !targetIdSet.has(right.id)) {
+        continue;
+      }
+
+      if (
+        normalizeConflictToken(left.semester) !== normalizeConflictToken(right.semester) ||
+        normalizeConflictToken(left.schoolYear) !== normalizeConflictToken(right.schoolYear)
+      ) {
+        continue;
+      }
+
+      if (!(left.start < right.end && right.start < left.end)) {
+        continue;
+      }
+
+      const rightDaysLower = new Set(right.days.map((day) => day.toLowerCase()));
+      const commonDays = left.days.filter((day) => rightDaysLower.has(day.toLowerCase()));
+      if (commonDays.length === 0) continue;
+
+      const overlapStart = formatTime(Math.max(left.start, right.start));
+      const overlapEnd = formatTime(Math.min(left.end, right.end));
+
+      for (const day of commonDays) {
+        const checks = [
+          { type: "section", label: "Section", leftVal: left.section, rightVal: right.section },
+          { type: "instructor", label: "Instructor", leftVal: left.instructor, rightVal: right.instructor },
+          { type: "room", label: "Room", leftVal: left.room, rightVal: right.room },
+        ];
+
+        for (const { type, label, leftVal, rightVal } of checks) {
+          const leftNorm = normalizeConflictToken(leftVal);
+          const rightNorm = normalizeConflictToken(rightVal);
+
+          if (
+            INVALID_CONFLICT_VALUES.has(leftNorm) ||
+            (type === "room" && leftNorm === "online") ||
+            leftNorm !== rightNorm
+          ) {
+            continue;
+          }
+
+          const dedupeKey = [
+            type,
+            leftNorm,
+            day.toLowerCase(),
+            left.semester.toLowerCase(),
+            left.schoolYear.toLowerCase(),
+            left.id,
+            right.id,
+          ].join("::");
+
+          if (seenKeys.has(dedupeKey)) continue;
+          seenKeys.add(dedupeKey);
+
+          const message = `${label} conflict: ${leftVal} has overlapping ${left.subjectCode} (${left.section}) and ${right.subjectCode} (${right.section}) classes on ${day}, ${overlapStart} - ${overlapEnd}.`;
+
+          conflicts.push({
+            type,
+            severity: "error",
+            day,
+            scheduleId: left.scheduleId,
+            scheduleIds: [left.scheduleId, right.scheduleId],
+            section: left.section,
+            sections: [left.section, right.section],
+            semester: left.semester,
+            schoolYear: left.schoolYear,
+            field: leftVal,
+            rowIds: [left.id, right.id],
+            subjectCodes: [left.subjectCode, right.subjectCode],
+            message,
+          });
+        }
+      }
+    }
+  }
+
+  return conflicts;
 }
 
 function normalizeDayList(days) {
@@ -381,7 +586,11 @@ export async function createScheduleRequest({ scheduleId, rowChanges, baseSchedu
     classes: base.classes.map((classEntry, index) => {
       const updateEntry = mappedUpdates.find((u) => u.classIndex === index);
       if (!updateEntry) return { ...classEntry };
-      return { ...classEntry, ...updateEntry.changes };
+      const nextChanges = { ...updateEntry.changes };
+      if (Object.prototype.hasOwnProperty.call(nextChanges, "day") && Array.isArray(classEntry.days)) {
+        nextChanges.days = nextChanges.day ? [nextChanges.day] : [];
+      }
+      return { ...classEntry, ...nextChanges };
     }),
   };
 

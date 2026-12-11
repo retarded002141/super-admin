@@ -16,6 +16,7 @@ function ScheduleTable({
   onRowChange,
   isEditingEnabled,
   isRowDirty,
+  getRowConflicts,
 }) {
   const [activeCell, setActiveCell] = useState(null);
   const [timePickerTarget, setTimePickerTarget] = useState(null);
@@ -57,16 +58,38 @@ function ScheduleTable({
                 const selectedDay = rowDays[0] ?? "";
                 const timeValue = `${row.timeStart ?? ""} - ${row.timeEnd ?? ""}`.trim();
                 const hasChanges = Boolean(isRowDirty?.(row.id));
+                const rowConflicts = isEditingEnabled ? (getRowConflicts?.(row.id) ?? []) : [];
+                const hasConflict = rowConflicts.length > 0;
+                const conflictTypes = [...new Set(rowConflicts.map((entry) => entry.type).filter(Boolean))];
+                const hasTimeOrScheduleConflict = hasConflict;
+                const hasRoomConflict = conflictTypes.includes("room");
+                const hasInstructorConflict = conflictTypes.includes("instructor");
+                const conflictTooltip = rowConflicts.map((entry) => entry.message).join("\n");
 
                 return (
                   <tr
                     key={row.id}
-                    className={`align-top transition hover:bg-emerald-50/50 ${hasChanges ? "bg-emerald-50/70" : ""}`}
+                    className={`align-top transition ${
+                      hasConflict
+                        ? "bg-rose-50/80 hover:bg-rose-50"
+                        : hasChanges
+                          ? "bg-emerald-50/70 hover:bg-emerald-50/50"
+                          : "hover:bg-emerald-50/50"
+                    }`}
                   >
                     <td className="px-4 py-4 font-semibold text-slate-900">
-                      <div className="min-h-11 rounded-lg bg-slate-50 px-3 py-3 text-sm font-semibold text-slate-900">
+                      <div className={`min-h-11 rounded-lg px-3 py-3 text-sm font-semibold ${hasConflict ? "border border-rose-200 bg-rose-100/60 text-rose-900" : "bg-slate-50 text-slate-900"}`}>
                         {row.subjectCode ?? ""}
                       </div>
+                      {hasConflict ? (
+                        <div
+                          title={conflictTooltip}
+                          className="mt-1.5 inline-flex items-center gap-1 rounded-md border border-rose-200 bg-rose-100 px-2 py-0.5 text-[11px] font-semibold text-rose-800"
+                        >
+                          <i className="fa-solid fa-triangle-exclamation text-[10px]" />
+                          <span>Conflict ({conflictTypes.join(", ")})</span>
+                        </div>
+                      ) : null}
                     </td>
                     <td className="px-4 py-4 text-slate-700">
                       <div className="min-h-11 rounded-lg bg-slate-50 px-3 py-3 text-sm text-slate-700">
@@ -136,7 +159,11 @@ function ScheduleTable({
                                 field: "timeStart",
                               })
                             }
-                            className="group flex flex-1 items-center justify-between gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-left transition hover:border-emerald-500 hover:bg-emerald-50/40 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
+                            className={`group flex flex-1 items-center justify-between gap-1.5 rounded-xl border bg-white px-3 py-2 text-left transition focus:outline-none focus:ring-2 ${
+                              hasTimeOrScheduleConflict
+                                ? "border-rose-300 hover:border-rose-500 hover:bg-rose-50/50 focus:ring-rose-500/20"
+                                : "border-slate-200 hover:border-emerald-500 hover:bg-emerald-50/40 focus:ring-emerald-500/20"
+                            }`}
                             title="Click to set Start Time"
                           >
                             <div className="min-w-0">
@@ -161,7 +188,11 @@ function ScheduleTable({
                                 field: "timeEnd",
                               })
                             }
-                            className="group flex flex-1 items-center justify-between gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-left transition hover:border-emerald-500 hover:bg-emerald-50/40 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
+                            className={`group flex flex-1 items-center justify-between gap-1.5 rounded-xl border bg-white px-3 py-2 text-left transition focus:outline-none focus:ring-2 ${
+                              hasTimeOrScheduleConflict
+                                ? "border-rose-300 hover:border-rose-500 hover:bg-rose-50/50 focus:ring-rose-500/20"
+                                : "border-slate-200 hover:border-emerald-500 hover:bg-emerald-50/40 focus:ring-emerald-500/20"
+                            }`}
                             title="Click to set End Time"
                           >
                             <div className="min-w-0">
@@ -187,7 +218,13 @@ function ScheduleTable({
                           value={row.room ?? ""}
                           onChange={(event) => handleChange(row.id, "room", event.target.value)}
                           onFocus={() => setActiveCell(`${row.id}-room`)}
-                          className={`w-full rounded-lg border px-3 py-2 text-sm outline-none transition ${activeCell === `${row.id}-room` ? "border-emerald-500 ring-4 ring-emerald-500/10" : "border-transparent bg-slate-50 hover:border-slate-200"}`}
+                          className={`w-full rounded-lg border px-3 py-2 text-sm outline-none transition ${
+                            hasRoomConflict
+                              ? "border-rose-300 bg-white focus:border-rose-500 focus:ring-4 focus:ring-rose-500/10"
+                              : activeCell === `${row.id}-room`
+                                ? "border-emerald-500 ring-4 ring-emerald-500/10"
+                                : "border-transparent bg-slate-50 hover:border-slate-200"
+                          }`}
                         />
                       ) : (
                         <div className="min-h-11 rounded-lg bg-slate-50 px-3 py-3 text-sm text-slate-700">
@@ -202,7 +239,13 @@ function ScheduleTable({
                             value={row.instructor ?? ""}
                             onChange={(event) => handleChange(row.id, "instructor", event.target.value)}
                             onFocus={() => setActiveCell(`${row.id}-instructor`)}
-                            className={`w-full rounded-lg border px-3 py-2 text-sm outline-none transition ${activeCell === `${row.id}-instructor` ? "border-emerald-500 ring-4 ring-emerald-500/10" : "border-transparent bg-slate-50 hover:border-slate-200"}`}
+                            className={`w-full rounded-lg border px-3 py-2 text-sm outline-none transition ${
+                              hasInstructorConflict
+                                ? "border-rose-300 bg-white focus:border-rose-500 focus:ring-4 focus:ring-rose-500/10"
+                                : activeCell === `${row.id}-instructor`
+                                  ? "border-emerald-500 ring-4 ring-emerald-500/10"
+                                  : "border-transparent bg-slate-50 hover:border-slate-200"
+                            }`}
                           />
                           <p className="mt-1 text-xs text-slate-500">{row.instructorRole ?? "Instructor"}</p>
                         </>
