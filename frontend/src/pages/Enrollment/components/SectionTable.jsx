@@ -8,6 +8,7 @@ import { getCapacityStateStyle, getSectionStatus } from "../utils/sectionStatus"
 
 function SectionTable({ sections, students, allSections = sections, onStudentsChanged, onSectionsChanged, onSectionClick, className = "" }) {
   const [studentListSection, setStudentListSection] = useState(null);
+  const [studentSearchQuery, setStudentSearchQuery] = useState("");
   const [moveMode, setMoveMode] = useState(false);
   const [studentDestinations, setStudentDestinations] = useState({});
   const [moveStep, setMoveStep] = useState("students");
@@ -67,12 +68,14 @@ function SectionTable({ sections, students, allSections = sections, onStudentsCh
 
   const openStudentList = (section) => {
     setStudentListSection(section);
+    setStudentSearchQuery("");
     setMoveMode(false);
     setStudentDestinations({});
     setMoveStep("students");
   };
   const closeStudentList = () => {
     setStudentListSection(null);
+    setStudentSearchQuery("");
     setMoveMode(false);
     setStudentDestinations({});
     setMoveStep("students");
@@ -129,6 +132,35 @@ function SectionTable({ sections, students, allSections = sections, onStudentsCh
     () => (studentListSection ? getStudentRowsForSection(studentListSection) : []),
     [studentListSection, studentList]
   );
+
+  const filteredStudentRowsForModal = useMemo(() => {
+    const normalizedQuery = studentSearchQuery.trim().toLowerCase();
+    if (!normalizedQuery) return studentRowsForModal;
+
+    return studentRowsForModal.filter((student) => {
+      const studentNumber = String(
+        student.studentNumber ?? student.applicantId ?? student.applicantID ?? ""
+      ).trim().toLowerCase();
+      const firstName = String(student.firstName ?? "").trim().toLowerCase();
+      const middleName = String(student.middleName ?? "").trim().toLowerCase();
+      const lastName = String(student.lastName ?? "").trim().toLowerCase();
+      const suffix = String(student.suffix ?? "").trim().toLowerCase();
+      const fullName = `${firstName} ${lastName}${suffix ? ` ${suffix}` : ""}`.trim();
+      const fullNameWithMiddle = `${firstName} ${middleName} ${lastName} ${suffix}`
+        .replace(/\s+/g, " ")
+        .trim();
+      const reverseName = `${lastName} ${firstName}`.trim();
+
+      return [
+        studentNumber,
+        firstName,
+        lastName,
+        fullName,
+        fullNameWithMiddle,
+        reverseName,
+      ].some((value) => value.includes(normalizedQuery));
+    });
+  }, [studentRowsForModal, studentSearchQuery]);
 
   const selectedStudents = studentRowsForModal.filter((student) => selectedStudentIds.includes(String(student._id)));
   const groupedSelectedStudents = selectedStudents.reduce((groups, student) => {
@@ -271,6 +303,9 @@ function SectionTable({ sections, students, allSections = sections, onStudentsCh
                   <p className="mt-1 text-sm text-slate-500">
                     {studentListSection.semester} Semester · {studentRowsForModal.length} student
                     {studentRowsForModal.length === 1 ? "" : "s"}
+                    {studentSearchQuery.trim()
+                      ? ` (${filteredStudentRowsForModal.length} matching)`
+                      : ""}
                   </p>
                 </div>
                 <button
@@ -284,38 +319,64 @@ function SectionTable({ sections, students, allSections = sections, onStudentsCh
               </div>
 
               {moveStep === "students" && (
-                <div className="flex shrink-0 items-center justify-end gap-2 border-b border-slate-200 bg-white px-4 py-3">
-                  {moveMode && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setMoveMode(false);
-                        setStudentDestinations({});
-                      }}
-                      className="rounded-lg border border-slate-300 px-4 py-2 text-xs font-bold text-slate-700 transition hover:bg-slate-50"
-                    >
-                      Cancel
-                    </button>
-                  )}
-                  {moveMode && (
-                    <button
-                      type="button"
-                      onClick={() => setMoveStep("confirm")}
-                      disabled={selectedStudentIds.length === 0}
-                      className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-bold text-white transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
-                    >
-                      Review Changes
-                    </button>
-                  )}
-                  {!moveMode && (
-                    <button
-                      type="button"
-                      onClick={() => setMoveMode(true)}
-                      className="rounded-lg bg-emerald-700 px-4 py-2 text-xs font-bold text-white transition hover:bg-emerald-800"
-                    >
-                      Move Students
-                    </button>
-                  )}
+                <div className="flex shrink-0 flex-col gap-3 border-b border-slate-200 bg-white px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="relative flex-1">
+                    <input
+                      type="text"
+                      inputMode="search"
+                      placeholder="Search by Student Name or Number..."
+                      value={studentSearchQuery}
+                      onChange={(event) => setStudentSearchQuery(event.target.value)}
+                      aria-label="Search by Student Name or Number"
+                      className="w-full rounded-xl border border-gray-300 py-2.5 pl-11 pr-10 text-sm text-slate-900 outline-none transition-shadow placeholder:text-gray-400 focus:border-transparent focus:ring-2 focus:ring-[#2E522A]"
+                    />
+                    <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-4">
+                      <i className="fa-solid fa-magnifying-glass text-gray-400" />
+                    </div>
+                    {studentSearchQuery && (
+                      <button
+                        type="button"
+                        onClick={() => setStudentSearchQuery("")}
+                        className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-gray-400 hover:text-gray-600 focus:outline-none"
+                        aria-label="Clear search"
+                      >
+                        ✕
+                      </button>
+                    )}
+                  </div>
+                  <div className="flex shrink-0 items-center justify-end gap-2">
+                    {moveMode && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMoveMode(false);
+                          setStudentDestinations({});
+                        }}
+                        className="rounded-lg border border-slate-300 px-4 py-2 text-xs font-bold text-slate-700 transition hover:bg-slate-50"
+                      >
+                        Cancel
+                      </button>
+                    )}
+                    {moveMode && (
+                      <button
+                        type="button"
+                        onClick={() => setMoveStep("confirm")}
+                        disabled={selectedStudentIds.length === 0}
+                        className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-bold text-white transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        Review Changes
+                      </button>
+                    )}
+                    {!moveMode && (
+                      <button
+                        type="button"
+                        onClick={() => setMoveMode(true)}
+                        className="rounded-lg bg-emerald-700 px-4 py-2 text-xs font-bold text-white transition hover:bg-emerald-800"
+                      >
+                        Move Students
+                      </button>
+                    )}
+                  </div>
                 </div>
               )}
 
@@ -332,54 +393,62 @@ function SectionTable({ sections, students, allSections = sections, onStudentsCh
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-gray-100">
-                        {studentRowsForModal.map((student) => {
-                          const studentId = String(student._id);
-                          const isIrregular = String(student.status ?? "").trim().toLowerCase() === "irregular";
-                          return (
-                            <tr key={studentId} className={isIrregular ? "bg-amber-50/50" : ""}>
-                              <td className="px-4 py-3 font-medium">{student.studentNumber || "-"}</td>
-                              <td className="px-4 py-3">{`${student.firstName ?? ""} ${student.lastName ?? ""}`.trim() || "-"}</td>
-                              <td className="px-4 py-3">
-                                <span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${
-                                  isIrregular ? "bg-amber-100 text-amber-800" : "bg-blue-100 text-blue-800"
-                                }`}>
-                                  {isIrregular ? "Irregular (Original Section)" : "Block"}
-                                </span>
-                              </td>
-                              <td className="px-4 py-3 text-right">
-                                {isIrregular ? (
-                                  <span className="text-xs text-slate-400">Not movable</span>
-                                ) : (
-                                  <select
-                                    value={studentDestinations[studentId] || ""}
-                                    onChange={(event) => {
-                                      const { value } = event.target;
-                                      setStudentDestinations((current) => {
-                                        const next = { ...current };
-                                        if (value) next[studentId] = value;
-                                        else delete next[studentId];
-                                        return next;
-                                      });
-                                    }}
-                                    className="min-w-48 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-700 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-100"
-                                    aria-label={`Select destination section for ${student.studentNumber || "student"}`}
-                                  >
-                                    <option value="">Select section</option>
-                                    {targetSections.map((section) => (
-                                      <option key={getSectionKey(section)} value={getSectionKey(section)}>
-                                        Year {section.year} - Section {section.section}
-                                      </option>
-                                    ))}
-                                  </select>
-                                )}
-                              </td>
-                            </tr>
-                          );
-                        })}
+                        {filteredStudentRowsForModal.length > 0 ? (
+                          filteredStudentRowsForModal.map((student) => {
+                            const studentId = String(student._id);
+                            const isIrregular = String(student.status ?? "").trim().toLowerCase() === "irregular";
+                            return (
+                              <tr key={studentId} className={isIrregular ? "bg-amber-50/50" : ""}>
+                                <td className="px-4 py-3 font-medium">{student.studentNumber || "-"}</td>
+                                <td className="px-4 py-3">{`${student.firstName ?? ""} ${student.lastName ?? ""}`.trim() || "-"}</td>
+                                <td className="px-4 py-3">
+                                  <span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${
+                                    isIrregular ? "bg-amber-100 text-amber-800" : "bg-blue-100 text-blue-800"
+                                  }`}>
+                                    {isIrregular ? "Irregular (Original Section)" : "Block"}
+                                  </span>
+                                </td>
+                                <td className="px-4 py-3 text-right">
+                                  {isIrregular ? (
+                                    <span className="text-xs text-slate-400">Not movable</span>
+                                  ) : (
+                                    <select
+                                      value={studentDestinations[studentId] || ""}
+                                      onChange={(event) => {
+                                        const { value } = event.target;
+                                        setStudentDestinations((current) => {
+                                          const next = { ...current };
+                                          if (value) next[studentId] = value;
+                                          else delete next[studentId];
+                                          return next;
+                                        });
+                                      }}
+                                      className="min-w-48 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-700 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-100"
+                                      aria-label={`Select destination section for ${student.studentNumber || "student"}`}
+                                    >
+                                      <option value="">Select section</option>
+                                      {targetSections.map((section) => (
+                                        <option key={getSectionKey(section)} value={getSectionKey(section)}>
+                                          Year {section.year} - Section {section.section}
+                                        </option>
+                                      ))}
+                                    </select>
+                                  )}
+                                </td>
+                              </tr>
+                            );
+                          })
+                        ) : (
+                          <tr>
+                            <td colSpan={4} className="px-4 py-8 text-center text-sm text-slate-500">
+                              No matching students found.
+                            </td>
+                          </tr>
+                        )}
                       </tbody>
                     </table>
                   ) : (
-                    <StudentsTable students={studentRowsForModal} tableHeightClass="h-full min-h-[320px]" />
+                    <StudentsTable students={filteredStudentRowsForModal} tableHeightClass="h-full min-h-[320px]" />
                   )}
                 </div>
               ) : (
