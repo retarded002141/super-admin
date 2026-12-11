@@ -30,8 +30,14 @@ DEFAULT_CAPACITIES = {
 DEFAULT_CAPACITIES['totalCapacity'] = sum(DEFAULT_CAPACITIES.values())
 
 
-def section_status(block=0, irregular=0, total=DEFAULT_TOTAL):
-    count = number(block) + number(irregular)
+def section_status(block=0, irregular=0, total=DEFAULT_TOTAL, block_capacity=None, irregular_capacity=None):
+    block_count = number(block)
+    irregular_count = number(irregular)
+    if block_capacity is not None and block_count > number(block_capacity):
+        return 'Overloaded'
+    if irregular_capacity is not None and irregular_count > number(irregular_capacity):
+        return 'Overloaded'
+    count = block_count + irregular_count
     return 'Available' if count < number(total) else 'Full' if count == number(total) else 'Overloaded'
 
 
@@ -93,13 +99,20 @@ def default_capacities(store, year='', term=''):
 def create_state(year, term, name, source=None):
     caps = capacities_from(source) or deepcopy(DEFAULT_CAPACITIES)
     return {**identity(year, term, name), **caps, 'createdAt': utcnow(), 'blockCount': 0,
-            'irregularCount': 0, 'status': section_status(0, 0, caps['totalCapacity']), 'isExisting': False}
+            'initialBlockCount': 0, 'irregularCount': 0,
+            'status': section_status(0, 0, caps['totalCapacity'], caps['blockCapacity'], caps['irregularCapacity']), 'isExisting': False}
 
 
 def add_student(state, status):
     field = 'irregularCount' if text(status).lower() == 'irregular' else 'blockCount'
     state[field] = number(state.get(field)) + 1
-    state['status'] = section_status(state.get('blockCount'), state.get('irregularCount'), state.get('totalCapacity'))
+    state['status'] = section_status(
+        state.get('blockCount'),
+        state.get('irregularCount'),
+        state.get('totalCapacity'),
+        state.get('blockCapacity'),
+        state.get('irregularCapacity'),
+    )
     return state
 
 
@@ -143,8 +156,10 @@ class SectionGroups:
             key = identity_key(section)
             if not key[0] or not key[2]:
                 continue
+            block_count = actual.get(key, {}).get('blockCount', 0)
             entry = {**section, **identity(*key), **(capacities_from(section) or self.default),
-                     'blockCount': actual.get(key, {}).get('blockCount', 0),
+                     'blockCount': block_count,
+                     'initialBlockCount': block_count,
                      'irregularCount': actual.get(key, {}).get('irregularCount', 0), 'isExisting': True}
             self.groups.setdefault(key[:2], []).append(entry)
 
@@ -197,7 +212,7 @@ def sync_one(store, item, counts=None):
         return None
     caps = capacities_from(current) or default_capacities(store, key[0], key[1])
     payload = {**item, **caps, 'blockCount': block, 'irregularCount': irregular,
-               'status': section_status(block, irregular, caps['totalCapacity']), 'updatedAt': utcnow()}
+               'status': section_status(block, irregular, caps['totalCapacity'], caps['blockCapacity'], caps['irregularCapacity']), 'updatedAt': utcnow()}
     store['sections'].update_one(item, {'$set': payload, '$setOnInsert': {'createdAt': utcnow()}}, upsert=True)
     return store['sections'].find_one(item)
 

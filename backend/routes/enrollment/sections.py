@@ -43,7 +43,7 @@ def create(request: Request, body: dict = Body(...)):
         require(store['sections'].find_one(item) is None, 'Section already exists', 409)
         caps = default_capacities(store, item['year'], item['semester'])
         result = {**item, **caps, 'blockCount': 0, 'irregularCount': 0,
-                  'status': section_status(0, 0, caps['totalCapacity']), 'createdAt': utcnow(), 'updatedAt': utcnow()}
+                  'status': section_status(0, 0, caps['totalCapacity'], caps['blockCapacity'], caps['irregularCapacity']), 'createdAt': utcnow(), 'updatedAt': utcnow()}
         result['_id'] = store['sections'].insert_one(result).inserted_id
     return respond(result, 201)
 
@@ -120,7 +120,13 @@ def capacity_all(request: Request, body: dict = Body(...)):
             for section in sections:
                 section_caps = adjusted_caps[identity_key(section)]
                 store['sections'].update_one({'_id': section['_id']}, {'$set': {
-                    'status': section_status(section.get('blockCount'), section.get('irregularCount'), section_caps['totalCapacity'])
+                    'status': section_status(
+                        section.get('blockCount'),
+                        section.get('irregularCount'),
+                        section_caps['totalCapacity'],
+                        section_caps['blockCapacity'],
+                        section_caps['irregularCapacity'],
+                    )
                 }})
         if targets:
             target_groups = {(text(t.get('year')), semester(t.get('semester'))) for t in targets}
@@ -140,7 +146,13 @@ def update(section_id: str, request: Request, body: dict = Body(...)):
         require(current is not None, 'Section not found', 404)
         caps = capacities(max(0, number(body.get('totalCapacity', current.get('totalCapacity')))))
         store['sections'].update_one({'_id': current['_id']}, {'$set': {**caps, 'updatedAt': utcnow(),
-            'status': section_status(current.get('blockCount'), current.get('irregularCount'), caps['totalCapacity'])}})
+            'status': section_status(
+                current.get('blockCount'),
+                current.get('irregularCount'),
+                caps['totalCapacity'],
+                caps['blockCapacity'],
+                caps['irregularCapacity'],
+            )}})
     return respond(store['sections'].find_one({'_id': current['_id']}))
 
 

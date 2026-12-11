@@ -376,6 +376,16 @@ function Dashboard() {
     const getSelectedPreviewSection = (placement) =>
         (placement?.available_sections ?? []).find((section) => section.section === placement.assigned_section);
 
+    const previewBlockSectionCounts = useMemo(() => {
+        const counts = new Map();
+        (previewData?.placements ?? []).forEach((placement) => {
+            if (placement.isIrregular || !placement.assigned_section) return;
+            const key = `${placement.assigned_year ?? ""}::${placement.assigned_semester ?? ""}::${placement.assigned_section}`;
+            counts.set(key, (counts.get(key) || 0) + 1);
+        });
+        return counts;
+    }, [previewData]);
+
     const normalizeCurriculumYear = (year) => {
         const value = String(year ?? "").trim().toLowerCase();
         const yearMap = {
@@ -947,15 +957,28 @@ function Dashboard() {
                                                                             </select>
                                                                             {(() => {
                                                                                 const selectedSection = getSelectedPreviewSection(p);
-                                                                                return selectedSection ? (
-                                                                                    <span className={`ml-1.5 inline-flex items-center rounded-full px-2 py-1 text-[0.65rem] font-bold ${
-                                                                                        selectedSection.isExisting
-                                                                                            ? "bg-emerald-50 text-emerald-700"
-                                                                                            : "bg-amber-50 text-amber-700"
-                                                                                    }`}>
-                                                                                        {selectedSection.isExisting ? "Existing" : "To be Created"}
-                                                                                    </span>
-                                                                                ) : null;
+                                                                                if (!selectedSection) return null;
+                                                                                const sectionKey = `${selectedSection.year ?? ""}::${selectedSection.semester ?? ""}::${selectedSection.section}`;
+                                                                                const baseCount = Number(selectedSection.baseBlockCount ?? selectedSection.displayCount ?? 0);
+                                                                                const assignedInBatch = previewBlockSectionCounts.get(sectionKey) || 0;
+                                                                                const blockCap = Number(selectedSection.displayCapacity ?? selectedSection.blockCapacity ?? 0);
+                                                                                const willOverload = baseCount + assignedInBatch > blockCap;
+                                                                                return (
+                                                                                    <>
+                                                                                        <span className={`ml-1.5 inline-flex items-center rounded-full px-2 py-1 text-[0.65rem] font-bold ${
+                                                                                            selectedSection.isExisting
+                                                                                                ? "bg-emerald-50 text-emerald-700"
+                                                                                                : "bg-amber-50 text-amber-700"
+                                                                                        }`}>
+                                                                                            {selectedSection.isExisting ? "Existing" : "To be Created"}
+                                                                                        </span>
+                                                                                        {willOverload && (
+                                                                                            <span className="ml-1.5 inline-flex items-center rounded-full bg-red-50 px-2 py-1 text-[0.65rem] font-bold text-red-700">
+                                                                                                Overloaded
+                                                                                            </span>
+                                                                                        )}
+                                                                                    </>
+                                                                                );
                                                                             })()}
                                                                         </>
                                                                     )}

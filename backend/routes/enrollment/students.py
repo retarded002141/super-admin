@@ -215,7 +215,13 @@ def import_students(request: Request, body: dict = Body(...)):
                     item = {'year': state['year'], 'section': state['section'], 'semester': state['semester']}
                     from .services.sections import section_status
                     store['sections'].update_one(item, {'$set': {'blockCount': state['blockCount'], 'irregularCount': state['irregularCount'],
-                        'status': section_status(state['blockCount'], state['irregularCount'], state['totalCapacity'])}})
+                        'status': section_status(
+                            state['blockCount'],
+                            state['irregularCount'],
+                            state['totalCapacity'],
+                            state.get('blockCapacity'),
+                            state.get('irregularCapacity'),
+                        )}})
     return respond({'message': 'Students imported successfully', 'received': len(rows), 'imported': len(to_import),
                     'blocked': blocked, 'upserted': len(to_import), 'modified': 0, 'matched': 0})
 

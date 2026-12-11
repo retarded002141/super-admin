@@ -251,9 +251,7 @@ def plan_enrollment(store, found, groups, selected=None, direct=False):
         base['subjects'] = deepcopy(record.get('advisedSubjects') or []) if record else []
         base.update(year=year, semester=term, status='Block')
         chosen = groups.ensure(year, term, selected) if selected else groups.choose(base)
-        # Preserve manual placement: selecting a section can expand block capacity.
-        chosen['blockCapacity'] = max(number(chosen.get('blockCapacity')), number(chosen.get('blockCount')) + 1)
-        chosen['totalCapacity'] = max(number(chosen.get('totalCapacity')), chosen['blockCapacity'] + number(chosen.get('irregularCapacity')))
+        # Preserve manual placement without expanding block capacity; enrolling into a full section overloads it.
         add_student(chosen, 'Block')
         base['section'] = chosen['section']
     current_school_year = active_school_year(store)
@@ -278,10 +276,12 @@ def placement_result(found, requested, plan, groups):
             if item['section'] == placement['section']
         ), None)
         if state:
-            placements_count = number(state.get('irregularCount')) - (1 if is_irregular else 0)
+            count_key = 'irregularCount' if is_irregular else 'blockCount'
+            capacity_key = 'irregularCapacity' if is_irregular else 'blockCapacity'
+            placements_count = number(state.get(count_key)) - 1
             placement['displayCount'] = max(0, placements_count)
-            placement['displayCapacity'] = number(state.get('irregularCapacity' if is_irregular else 'blockCapacity'))
-            placement['capacityAdjusted'] = bool(state.get('_irregularCapacityAdjusted'))
+            placement['displayCapacity'] = number(state.get(capacity_key))
+            placement['capacityAdjusted'] = bool(state.get('_irregularCapacityAdjusted')) if is_irregular else False
     available = []
     for state in groups.groups.get((chosen['year'], chosen['semester']), []):
         available.append({k: state[k] for k in [
@@ -298,6 +298,7 @@ def placement_result(found, requested, plan, groups):
         )
         available[-1]['displayCount'] = max(0, number(state.get(count_key)) - preview_reservation)
         available[-1]['displayCapacity'] = number(state.get(capacity_key))
+        available[-1]['baseBlockCount'] = number(state.get('initialBlockCount', 0))
     return {'applicantID': requested, 'applicant_name': person_name(found['applicant']), 'studentNumber': found['studentNumber'],
             'assigned_section': chosen['section'], 'assigned_year': chosen['year'], 'assigned_semester': chosen['semester'],
             'status': student['status'], 'isIrregular': is_irregular,
