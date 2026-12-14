@@ -12,6 +12,29 @@ export function isIrregularStudent(student = {}) {
   return String(student.status ?? "").trim().toLowerCase() === "irregular";
 }
 
+/**
+ * Formats a student's name for display across the Pre-Enrollment sector:
+ * - With suffix: "Lastname, Firstname Middlename, Suffix"
+ * - Without suffix: "Lastname, Firstname Middlename"
+ */
+export function getStudentNameDisplay(student = {}) {
+  if (!student || typeof student !== "object") return "";
+  const lastName = String(student.lastName ?? student.last_name ?? "").trim();
+  const firstName = String(student.firstName ?? student.first_name ?? "").trim();
+  const middleName = String(student.middleName ?? student.middle_name ?? "").trim();
+  const suffix = String(student.suffix ?? "").trim();
+
+  const givenNames = [firstName, middleName].filter(Boolean).join(" ");
+  const baseName = lastName && givenNames
+    ? `${lastName}, ${givenNames}`
+    : lastName || givenNames;
+
+  if (baseName && suffix) {
+    return `${baseName}, ${suffix}`;
+  }
+  return baseName || suffix || String(student.applicant_name ?? "").trim();
+}
+
 function toDisplayList(values) {
   return (Array.isArray(values) ? values : values != null && values !== "" ? [values] : [])
     .map((value) => String(value ?? "").trim())

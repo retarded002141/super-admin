@@ -78,7 +78,17 @@ def normalize_student(raw, imported=False):
 
 
 def person_name(person):
-    return ' '.join(filter(None, (text(person.get(key)) for key in ['firstName', 'lastName', 'suffix']))) or 'Unknown'
+    if not isinstance(person, dict):
+        return 'Unknown'
+    last_name = text(person.get('lastName', person.get('last_name')))
+    first_name = text(person.get('firstName', person.get('first_name')))
+    middle_name = text(person.get('middleName', person.get('middle_name')))
+    suffix = text(person.get('suffix'))
+    given_names = ' '.join(part for part in (first_name, middle_name) if part)
+    base_name = f'{last_name}, {given_names}' if last_name and given_names else (last_name or given_names)
+    if base_name and suffix:
+        return f'{base_name}, {suffix}'
+    return base_name or suffix or text(person.get('applicant_name')) or 'Unknown'
 
 
 def applicant_identifier(person):

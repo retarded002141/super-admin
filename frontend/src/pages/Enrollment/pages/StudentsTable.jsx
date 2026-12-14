@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import api from "../lib/axios";
 import { buildStudentScheduleKeys, formatScheduleTimeRange } from "../lib/scheduleUtils";
-import { getStudentSectionDisplay, getStudentYearDisplay } from "../utils/studentDisplay";
+import { getStudentNameDisplay, getStudentSectionDisplay, getStudentYearDisplay } from "../utils/studentDisplay";
 import Pagination from "./ui/Pagination";
 
 const FIELD_LABELS = {
@@ -395,19 +395,19 @@ function StudentsTable({
                       setDetailStudent(student);
                     }
                   }}
-                  aria-label={`View complete data for ${isPendingView
-                    ? student.applicant_name || student.applicantId || student.applicantID || "applicant"
-                    : `${student.firstName ?? ""} ${student.lastName ?? ""}`.trim() || student.studentNumber || "student"
-                    }`}
+                  aria-label={`View complete data for ${
+                    getStudentNameDisplay(student) ||
+                    (isPendingView
+                      ? student.applicantId || student.applicantID || "applicant"
+                      : student.studentNumber || "student")
+                  }`}
                   className="cursor-pointer transition-colors hover:bg-emerald-50/60 focus-visible:bg-emerald-50/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-500"
                 >
                   <td className="px-5 py-4 font-medium text-gray-900">
                     {isPendingView ? student.applicantID ?? student.applicantId ?? "—" : student.studentNumber ?? "—"}
                   </td>
                   <td className="px-5 py-4 text-gray-800">
-                    {isPendingView
-                      ? (student.applicant_name ?? `${student.firstName ?? ""} ${student.lastName ?? ""}`.trim()) || "—"
-                      : `${student.firstName ?? ""} ${student.lastName ?? ""}${student.suffix ? " " + String(student.suffix).trim() : ""}`.trim() || "—"}
+                    {getStudentNameDisplay(student) || "—"}
                   </td>
                   {!isPendingView && <td className="px-5 py-4 text-gray-600">{getStudentSectionDisplay(student) || "—"}</td>}
                   {!isPendingView && <td className="px-5 py-4 text-gray-600">{getStudentYearDisplay(student) || "—"}</td>}
@@ -421,7 +421,7 @@ function StudentsTable({
                           handleOpenStudentSubjects(student, "schedule");
                         }}
                         className="rounded-full p-2 text-gray-400 transition-colors hover:bg-gray-100 hover:text-[#2E522A] focus:outline-none focus:ring-2 focus:ring-[#2E522A]/50"
-                        aria-label={`View schedule for ${student.firstName ?? "student"}`}
+                        aria-label={`View schedule for ${getStudentNameDisplay(student) || "student"}`}
                       >
                         <i className="fa-solid fa-calendar-days" />
                       </button>
@@ -436,7 +436,7 @@ function StudentsTable({
                           handleOpenStudentSubjects(student, "curriculum");
                         }}
                         className="rounded-full p-2 text-gray-400 transition-colors hover:bg-gray-100 hover:text-[#2E522A] focus:outline-none focus:ring-2 focus:ring-[#2E522A]/50"
-                        aria-label={`View curriculum for ${student.firstName ?? "student"}`}
+                        aria-label={`View curriculum for ${getStudentNameDisplay(student) || "student"}`}
                       >
                         <i className="fa-solid fa-book-open" />
                       </button>
@@ -499,9 +499,7 @@ function StudentsTable({
                 <div className="min-w-0">
                   <p className="text-[0.65rem] font-bold uppercase tracking-wide text-emerald-700">Complete record</p>
                   <h3 className="mt-1 truncate text-xl font-semibold tracking-tight text-slate-900 sm:text-2xl">
-                    {isPendingView
-                      ? detailStudent.applicant_name || "Applicant data"
-                      : `${detailStudent.firstName ?? ""} ${detailStudent.lastName ?? ""}`.trim() || "Student data"}
+                    {getStudentNameDisplay(detailStudent) || (isPendingView ? "Applicant data" : "Student data")}
                   </h3>
                   <p className="mt-1 text-sm text-slate-500">
                     {isPendingView
@@ -554,7 +552,7 @@ function StudentsTable({
                     {selectedSubjectView === "schedule" ? "Class Schedule" : "Class Curriculum"}
                   </h3>
                   <p className="mt-1 text-sm font-medium text-gray-500">
-                    {selectedStudent.firstName} {selectedStudent.lastName} <span className="mx-1">•</span>{" "}
+                    {getStudentNameDisplay(selectedStudent) || "—"} <span className="mx-1">•</span>{" "}
                     {selectedStudent.studentNumber} <span className="mx-1">•</span> {selectedStudent.section}
                   </p>
                 </div>

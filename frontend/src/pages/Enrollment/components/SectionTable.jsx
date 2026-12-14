@@ -5,6 +5,7 @@ import Pagination from "./ui/Pagination";
 import StudentsTable from "./StudentsTable";
 import api from "../lib/axios";
 import { getCapacityStateStyle, getSectionStatus } from "../utils/sectionStatus";
+import { getStudentNameDisplay } from "../utils/studentDisplay";
 
 function SectionTable({ sections, students, allSections = sections, onStudentsChanged, onSectionsChanged, onSectionClick, className = "" }) {
   const [studentListSection, setStudentListSection] = useState(null);
@@ -149,12 +150,16 @@ function SectionTable({ sections, students, allSections = sections, onStudentsCh
       const fullNameWithMiddle = `${firstName} ${middleName} ${lastName} ${suffix}`
         .replace(/\s+/g, " ")
         .trim();
+      const displayName = getStudentNameDisplay(student).toLowerCase();
       const reverseName = `${lastName} ${firstName}`.trim();
 
       return [
         studentNumber,
         firstName,
+        middleName,
         lastName,
+        suffix,
+        displayName,
         fullName,
         fullNameWithMiddle,
         reverseName,
@@ -400,7 +405,7 @@ function SectionTable({ sections, students, allSections = sections, onStudentsCh
                             return (
                               <tr key={studentId} className={isIrregular ? "bg-amber-50/50" : ""}>
                                 <td className="px-4 py-3 font-medium">{student.studentNumber || "-"}</td>
-                                <td className="px-4 py-3">{`${student.firstName ?? ""} ${student.lastName ?? ""}`.trim() || "-"}</td>
+                                <td className="px-4 py-3">{getStudentNameDisplay(student) || "-"}</td>
                                 <td className="px-4 py-3">
                                   <span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${
                                     isIrregular ? "bg-amber-100 text-amber-800" : "bg-blue-100 text-blue-800"
@@ -470,7 +475,7 @@ function SectionTable({ sections, students, allSections = sections, onStudentsCh
                           <ul className="mt-3 space-y-2 text-sm text-slate-700">
                             {studentsForDestination.map((student) => (
                               <li key={student._id} className="flex justify-between gap-3 border-b border-emerald-100 pb-2 last:border-0 last:pb-0">
-                                <span>{`${student.firstName ?? ""} ${student.lastName ?? ""}`.trim() || "-"}</span>
+                                <span>{getStudentNameDisplay(student) || "-"}</span>
                                 <span className="font-semibold">{student.studentNumber || "-"}</span>
                               </li>
                             ))}

@@ -7,7 +7,7 @@ import Panel from "../components/ui/Panel";
 import SearchInput from "../components/ui/SearchInput";
 import api from "../lib/axios";
 import { buildScheduleMap } from "../lib/scheduleUtils";
-import { getStudentPlacements, studentMatchesFilters } from "../utils/studentDisplay";
+import { getStudentNameDisplay, getStudentPlacements, studentMatchesFilters } from "../utils/studentDisplay";
 
 const YEAR_OPTIONS = ["All Year", "First Year", "Second Year", "Third Year", "Fourth Year"];
 const STATUS_OPTIONS = ["To Be Enrolled", "All Registered", "Block", "Irregular"];
@@ -125,12 +125,15 @@ function StudentList() {
             : student.studentNumber ?? student.applicantId ?? student.applicantID
         ).toLowerCase();
         const firstName = String(student.firstName ?? "").trim().toLowerCase();
+        const middleName = String(student.middleName ?? "").trim().toLowerCase();
         const lastName = String(student.lastName ?? "").trim().toLowerCase();
+        const suffix = String(student.suffix ?? "").trim().toLowerCase();
         const applicantName = String(student.applicant_name ?? "").trim().toLowerCase();
+        const displayName = getStudentNameDisplay(student).toLowerCase();
         const fullName = isPendingView ? applicantName : `${firstName} ${lastName}`.trim();
         const reverseName = `${lastName} ${firstName}`.trim();
 
-        return [number, firstName, lastName, fullName, reverseName].some((value) =>
+        return [number, firstName, middleName, lastName, suffix, displayName, fullName, reverseName].some((value) =>
           value.includes(normalizedQuery)
         );
       });

@@ -16,6 +16,7 @@ from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen.canvas import Canvas
 from ..core import number, text
+from .enrollment import person_name
 from .schedules import days, display_time
 
 # The PDF uses a portrait letter page. Coordinates in this module are measured
@@ -378,7 +379,7 @@ def cor_pdf(students, classes_for_student, subjects_list, custom_config=None):
         for start in range(10,len(rows),36):
             form=Form(canvas)
             form.label('CERTIFICATE OF REGISTRATION - SCHEDULE CONTINUATION',22,24,568,size=10,bold=True)
-            form.label(f"{text(student.get('studentNumber'))}  {text(student.get('lastName'))}, {text(student.get('firstName'))}",22,44,568,size=9)
+            form.label(f"{text(student.get('studentNumber'))}  {person_name(student)}",22,44,568,size=9)
             chunk=rows[start:start+36]
             subject_table(form,chunk,top=65,width=568,count=len(chunk))
             canvas.showPage()

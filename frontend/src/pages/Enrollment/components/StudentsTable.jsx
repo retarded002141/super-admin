@@ -12,7 +12,7 @@ import {
   fetchActiveAcademicTerm,
   formatAcademicTermSchoolYear,
 } from "../lib/scheduleRepository";
-import { getStudentSectionDisplay, getStudentYearDisplay } from "../utils/studentDisplay";
+import { getStudentNameDisplay, getStudentSectionDisplay, getStudentYearDisplay } from "../utils/studentDisplay";
 import {
   isGradeFailed,
   formatGradeDisplay,
@@ -976,9 +976,7 @@ function StudentsTable({
   }, [detailEntries, rawSearchQuery]);
 
   const fullName = detailStudent
-    ? isPendingModal
-      ? detailStudent.applicant_name || `${detailStudent.firstName ?? ""} ${detailStudent.lastName ?? ""}`.trim() || "Applicant"
-      : `${detailStudent.firstName ?? ""} ${detailStudent.middleName ? detailStudent.middleName + " " : ""}${detailStudent.lastName ?? ""} ${detailStudent.suffix ?? ""}`.trim() || "Student"
+    ? getStudentNameDisplay(detailStudent) || (isPendingModal ? "Applicant" : "Student")
     : "";
 
   const idNumber = detailStudent
@@ -988,14 +986,20 @@ function StudentsTable({
     : "—";
 
   const statusBadge = getStatusBadge(detailStudent?.status);
-  const initials = fullName
-    ? fullName
-      .split(" ")
-      .map((n) => n[0])
-      .filter(Boolean)
-      .slice(0, 2)
-      .join("")
-      .toUpperCase()
+  const initials = detailStudent
+    ? (
+        [detailStudent.firstName, detailStudent.lastName]
+          .map((part) => String(part ?? "").trim()[0])
+          .filter(Boolean)
+          .join("") ||
+        fullName
+          .replace(/,/g, " ")
+          .split(/\s+/)
+          .map((n) => n[0])
+          .filter(Boolean)
+          .slice(0, 2)
+          .join("")
+      ).toUpperCase() || "ST"
     : "ST";
 
   const DETAIL_TABS = [
@@ -1081,10 +1085,12 @@ function StudentsTable({
                         }
                       }
                     }}
-                    aria-label={`View complete data for ${isPendingView
-                      ? student.applicant_name || student.applicantId || student.applicantID || "applicant"
-                      : `${student.firstName ?? ""} ${student.lastName ?? ""}`.trim() || student.studentNumber || "student"
-                      }`}
+                    aria-label={`View complete data for ${
+                      getStudentNameDisplay(student) ||
+                      (isPendingView
+                        ? student.applicantId || student.applicantID || "applicant"
+                        : student.studentNumber || "student")
+                    }`}
                     className="group cursor-pointer transition-colors hover:bg-emerald-50/70 focus-visible:bg-emerald-50/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-500"
                   >
                     <td className="px-5 py-3.5 font-mono text-xs font-bold text-slate-800 group-hover:text-emerald-950">
@@ -1093,9 +1099,7 @@ function StudentsTable({
                         : student.studentNumber ?? student.applicantId ?? student.applicantID ?? "—"}
                     </td>
                     <td className="px-5 py-3.5 font-semibold text-slate-800 group-hover:text-emerald-900">
-                      {isPendingView
-                        ? (student.applicant_name ?? `${student.firstName ?? ""} ${student.lastName ?? ""}`.trim()) || "—"
-                        : `${student.firstName ?? ""} ${student.lastName ?? ""}${student.suffix ? " " + String(student.suffix).trim() : ""}`.trim() || "—"}
+                      {getStudentNameDisplay(student) || "—"}
                     </td>
                     {!isPendingView && <td className="px-5 py-3.5 text-slate-600 text-xs font-medium">{getStudentSectionDisplay(student) || "—"}</td>}
                     {!isPendingView && <td className="px-5 py-3.5 text-slate-600 text-xs font-medium">{getStudentYearDisplay(student) || "—"}</td>}
@@ -1109,7 +1113,7 @@ function StudentsTable({
                             handleOpenStudentSubjects(student, "schedule");
                           }}
                           className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 transition hover:bg-emerald-100 hover:text-emerald-800 focus:outline-none focus:ring-2 focus:ring-emerald-600"
-                          aria-label={`View schedule for ${student.firstName ?? "student"}`}
+                          aria-label={`View schedule for ${getStudentNameDisplay(student) || "student"}`}
                           title="View Class Schedule"
                         >
                           <i className="fa-solid fa-calendar-days text-sm" />
@@ -1125,7 +1129,7 @@ function StudentsTable({
                             handleOpenStudentSubjects(student, "curriculum");
                           }}
                           className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 transition hover:bg-emerald-100 hover:text-emerald-800 focus:outline-none focus:ring-2 focus:ring-emerald-600"
-                          aria-label={`View curriculum for ${student.firstName ?? "student"}`}
+                          aria-label={`View curriculum for ${getStudentNameDisplay(student) || "student"}`}
                           title="View Current Curriculum"
                         >
                           <i className="fa-solid fa-book-open text-sm" />
@@ -1509,7 +1513,7 @@ function StudentsTable({
                         : "Current Curriculum"}
                   </h3>
                   <p className="mt-1 text-xs text-emerald-100/90 font-medium">
-                    {selectedStudent.firstName} {selectedStudent.lastName} <span className="mx-1.5">•</span>{" "}
+                    {getStudentNameDisplay(selectedStudent) || "—"} <span className="mx-1.5">•</span>{" "}
                     <span className="font-mono">{selectedStudent.studentNumber || selectedStudent.applicantID}</span> <span className="mx-1.5">•</span> Section {getStudentSectionDisplay(selectedStudent)}
                   </p>
                 </div>

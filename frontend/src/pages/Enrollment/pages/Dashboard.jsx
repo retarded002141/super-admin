@@ -11,7 +11,7 @@ import Panel from "../components/ui/Panel";
 import { buildScheduleKey, buildScheduleMap, buildStudentScheduleKeys, formatScheduleTimeRange } from "../lib/scheduleUtils";
 import { pushImportNotification } from "../lib/notificationUtils";
 import { exportStudentAsPdf, exportSectionAsPdf } from "../utils/studentFiles";
-import { getStudentSectionDisplay, getStudentYearDisplay } from "../utils/studentDisplay";
+import { getStudentNameDisplay, getStudentSectionDisplay, getStudentYearDisplay } from "../utils/studentDisplay";
 
 function Dashboard() {
     const [modalOpen, setModalOpen] = useState(false);
@@ -219,12 +219,25 @@ function Dashboard() {
             const q = modalQuery.trim().toLowerCase();
             result = result.filter(s => {
                 const firstName = String(s.firstName ?? "").trim().toLowerCase();
+                const middleName = String(s.middleName ?? "").trim().toLowerCase();
                 const lastName = String(s.lastName ?? "").trim().toLowerCase();
+                const suffix = String(s.suffix ?? "").trim().toLowerCase();
+                const displayName = getStudentNameDisplay(s).toLowerCase();
                 const num = String(s.studentNumber ?? s.applicantId ?? s.applicantID ?? "").toLowerCase();
                 const name = `${firstName} ${lastName}`.trim().toLowerCase();
                 const reverseName = `${lastName} ${firstName}`.trim().toLowerCase();
 
-                if (/^[a-z]/i.test(q)) return firstName.includes(q) || lastName.includes(q) || name.includes(q) || reverseName.includes(q);
+                if (/^[a-z]/i.test(q)) {
+                    return (
+                        firstName.includes(q) ||
+                        middleName.includes(q) ||
+                        lastName.includes(q) ||
+                        suffix.includes(q) ||
+                        displayName.includes(q) ||
+                        name.includes(q) ||
+                        reverseName.includes(q)
+                    );
+                }
                 return num.includes(q);
             });
         }
@@ -239,9 +252,10 @@ function Dashboard() {
         return list.filter((s) => {
             const studentNumber = String(s.studentNumber ?? s.applicantId ?? s.applicantID ?? "").toLowerCase();
             const fullName = `${String(s.firstName ?? "")} ${String(s.lastName ?? "")}`.trim().toLowerCase();
+            const displayName = getStudentNameDisplay(s).toLowerCase();
             const section = String(s.section ?? "").toLowerCase();
             const year = String(s.year ?? "").toLowerCase();
-            return studentNumber.includes(q) || fullName.includes(q) || section.includes(q) || year.includes(q);
+            return studentNumber.includes(q) || fullName.includes(q) || displayName.includes(q) || section.includes(q) || year.includes(q);
         });
     }, [students, studentExportQuery]);
 
@@ -875,7 +889,7 @@ function Dashboard() {
                                                                     {previewData.blocked.map((item, idx) => (
                                                                         <tr key={item.applicantID || idx} className="hover:bg-red-100/50">
                                                                             <td className="px-4 py-2.5 font-medium text-red-900">{item.applicantID}</td>
-                                                                            <td className="px-4 py-2.5 text-red-800">{item.applicant_name}</td>
+                                                                            <td className="px-4 py-2.5 text-red-800">{getStudentNameDisplay(item) || "-"}</td>
                                                                             <td className="px-4 py-2.5 text-red-800">
                                                                                 {item.reason === "student_exists"
                                                                                     ? "Applicant appears more than once in this batch"
@@ -912,7 +926,7 @@ function Dashboard() {
                                                         {previewData.placements.map((p, idx) => (
                                                             <tr key={p.applicantID || idx} className="hover:bg-gray-50/80">
                                                                 <td className="px-4 py-3 font-medium text-gray-900">{p.applicantID}</td>
-                                                                <td className="px-4 py-3 text-gray-800">{p.applicant_name}</td>
+                                                                <td className="px-4 py-3 text-gray-800">{getStudentNameDisplay(p) || "-"}</td>
                                                                 <td className="px-4 py-3 text-center">
                                                                     <button
                                                                         type="button"
@@ -1053,7 +1067,7 @@ function Dashboard() {
                                                         <td className="px-6 py-4 font-medium text-gray-900">
                                                             {applicant.isAdvisingRecord ? (applicant.studentNumber || applicant.applicantID || '-') : (applicant.applicantID || '-')}
                                                         </td>
-                                                        <td className="px-6 py-4 text-gray-800">{applicant.applicant_name || '-'}</td>
+                                                        <td className="px-6 py-4 text-gray-800">{getStudentNameDisplay(applicant) || '-'}</td>
                                                         <td className="px-6 py-4 text-center">
                                                             <button
                                                                 type="button"
@@ -1228,7 +1242,7 @@ function Dashboard() {
                                 {exportableStudents.map((student) => (
                                     <tr key={student._id || student.studentNumber}>
                                         <td className="px-4 py-3">{student.studentNumber ?? student.applicantId ?? student.applicantID ?? "—"}</td>
-                                        <td className="px-4 py-3">{`${student.firstName ?? ""} ${student.lastName ?? ""}${student.suffix ? " " + String(student.suffix).trim() : ""}`.trim()}</td>
+                                        <td className="px-4 py-3">{getStudentNameDisplay(student) || "—"}</td>
                                         <td className="px-4 py-3">{getStudentSectionDisplay(student)}</td>
                                         <td className="px-4 py-3">{getStudentYearDisplay(student)}</td>
                                         <td className="px-4 py-3 text-center">
@@ -1309,7 +1323,7 @@ function Dashboard() {
             >
                 <div className="flex flex-col gap-4">
                     <p className="text-sm font-medium text-slate-600">
-                        {curriculumApplicant?.applicant_name || "Applicant"}
+                        {getStudentNameDisplay(curriculumApplicant) || "Applicant"}
                         <span className="mx-1.5">&bull;</span>
                         Year {curriculumApplicant?.year || "-"}
                         <span className="mx-1.5">&bull;</span>
@@ -1366,7 +1380,7 @@ function Dashboard() {
             >
                 <div className="flex flex-col gap-4">
                     <p className="text-sm font-medium text-slate-600">
-                        {scheduleApplicant?.applicant_name || "Applicant"}
+                        {getStudentNameDisplay(scheduleApplicant) || "Applicant"}
                         <span className="mx-1.5">&bull;</span>
                         Section {scheduleApplicant?.assigned_year || "-"}-{scheduleApplicant?.assigned_section || "-"}
                         <span className="mx-1.5">&bull;</span>
@@ -1425,7 +1439,7 @@ function Dashboard() {
             >
                 <div className="flex flex-col gap-5">
                     <p className="text-sm text-slate-600">
-                        Enter the numeric student number for {studentNumberStudent?.firstName || "this student"}.
+                        Enter the numeric student number for {getStudentNameDisplay(studentNumberStudent) || "this student"}.
                     </p>
                     <input
                         type="text"
@@ -1450,7 +1464,7 @@ function Dashboard() {
                                     <p className="text-xs text-red-600">
                                         <span className="font-mono font-bold">{matchingExistingStudent.studentNumber}</span>
                                         {" — "}
-                                        {[matchingExistingStudent.firstName, matchingExistingStudent.lastName, matchingExistingStudent.suffix].filter(Boolean).join(" ")}
+                                        {getStudentNameDisplay(matchingExistingStudent)}
                                         {" — "}
                                         {matchingExistingStudent.year || "?"}-{matchingExistingStudent.section || "?"}
                                     </p>

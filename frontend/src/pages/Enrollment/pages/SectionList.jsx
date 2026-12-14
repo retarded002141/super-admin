@@ -7,6 +7,7 @@ import Panel from "../components/ui/Panel";
 import SearchInput from "../components/ui/SearchInput";
 import api from "../lib/axios";
 import { getOverallStatus, getSectionStatus } from "../utils/sectionStatus";
+import { getStudentNameDisplay } from "../utils/studentDisplay";
 
 const STATUS_OPTIONS = ["All", "Available", "Full", "Overloaded"];
 const YEAR_OPTIONS = ["All Year", "1", "2", "3", "4"];
@@ -1088,7 +1089,7 @@ function SectionList() {
                             <div key={student._id || student.studentNumber} className="flex items-center justify-between gap-4 px-4 py-3">
                               <div className="min-w-0">
                                 <p className="truncate text-sm font-semibold text-slate-800">
-                                  {`${student.firstName ?? ""} ${student.lastName ?? ""}`.trim() || "Unnamed student"}
+                                  {getStudentNameDisplay(student) || "Unnamed student"}
                                 </p>
                                 <p className="mt-0.5 text-xs text-slate-500">{student.studentNumber || "—"}</p>
                               </div>

@@ -7,6 +7,7 @@ import {
   downloadBlob,
   buildIrregularCurriculumSubjects,
 } from "../lib/curriculumUtils.js";
+import { getStudentNameDisplay } from "../utils/studentDisplay";
 
 const YEAR_MAP = {
   "1st": "1st",
@@ -51,12 +52,23 @@ export default function CurriculumTable({ onRegularImportSuccess }) {
     return irregularStudents.filter((student) => {
       const number = String(student.studentNumber ?? "").toLowerCase();
       const first = String(student.firstName ?? "").toLowerCase();
+      const middle = String(student.middleName ?? "").toLowerCase();
       const last = String(student.lastName ?? "").toLowerCase();
+      const suffix = String(student.suffix ?? "").toLowerCase();
+      const displayName = getStudentNameDisplay(student).toLowerCase();
       const full = `${first} ${last}`.trim().toLowerCase();
       const reverse = `${last} ${first}`.trim().toLowerCase();
 
       if (/^[a-z]/i.test(q)) {
-        return first.includes(q) || last.includes(q) || full.includes(q) || reverse.includes(q);
+        return (
+          first.includes(q) ||
+          middle.includes(q) ||
+          last.includes(q) ||
+          suffix.includes(q) ||
+          displayName.includes(q) ||
+          full.includes(q) ||
+          reverse.includes(q)
+        );
       }
 
       return number.includes(q);
@@ -455,7 +467,7 @@ export default function CurriculumTable({ onRegularImportSuccess }) {
                           className={rowClasses}
                         >
                           <td className="px-4 py-3 text-gray-800 font-medium">{student.studentNumber}</td>
-                          <td className="px-4 py-3 text-gray-700">{`${student.firstName ?? ""} ${student.lastName ?? ""}${student.suffix ? " " + String(student.suffix).trim() : ""}`.trim()}</td>
+                          <td className="px-4 py-3 text-gray-700">{getStudentNameDisplay(student) || "—"}</td>
                         </tr>
                       );
                     })
@@ -533,7 +545,7 @@ export default function CurriculumTable({ onRegularImportSuccess }) {
             <div className="flex items-center justify-between p-5 border-b border-gray-100">
               <div>
                 <h3 className="text-xl font-bold text-gray-900">
-                  {selectedIrregularStudent?.studentNumber} <span className="mx-1">•</span> {`${selectedIrregularStudent?.firstName ?? ""} ${selectedIrregularStudent?.lastName ?? ""}`.trim()}
+                  {selectedIrregularStudent?.studentNumber} <span className="mx-1">•</span> {getStudentNameDisplay(selectedIrregularStudent)}
                 </h3>
                 <p className="text-sm text-gray-600 mt-1">Irregular Curriculum</p>
               </div>
