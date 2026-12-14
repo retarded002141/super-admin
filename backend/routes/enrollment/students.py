@@ -44,7 +44,15 @@ def pending(request: Request):
         identifier = text(applicant['applicantId'])
         status = validations.get(identifier, 'Pending')
         if not text(status) or 'pending' in text(status).lower():
-            result.append({'applicant_number': identifier, 'applicant_name': person_name(applicant), 'status': status})
+            result.append({
+                'applicant_number': identifier,
+                'applicant_name': person_name(applicant),
+                'firstName': text(applicant.get('firstName', applicant.get('first_name'))),
+                'middleName': text(applicant.get('middleName', applicant.get('middle_name'))),
+                'lastName': text(applicant.get('lastName', applicant.get('last_name'))),
+                'suffix': text(applicant.get('suffix')),
+                'status': status,
+            })
     return respond(result)
 
 
@@ -56,7 +64,12 @@ def applicants(request: Request):
     def candidate(person, record, existing=False):
         return {'applicantID': text(record.get('applicantID')) if existing else applicant_identifier(person),
                 **({'studentNumber': person['studentNumber']} if existing else {}),
-                'applicant_name': person_name(person), 'status': text(record.get('status', person.get('status'))),
+                'applicant_name': person_name(person),
+                'firstName': text(person.get('firstName', person.get('first_name'))),
+                'middleName': text(person.get('middleName', person.get('middle_name'))),
+                'lastName': text(person.get('lastName', person.get('last_name'))),
+                'suffix': text(person.get('suffix')),
+                'status': text(record.get('status', person.get('status'))),
                 'year': text(record.get('year')), 'section': text(record.get('section')), 'semester': text(record.get('semester')),
                 'gender': text(person.get('gender', person.get('sex'))),
                 **{key: boolean(person.get(key)) for key in BOOL_FIELDS},

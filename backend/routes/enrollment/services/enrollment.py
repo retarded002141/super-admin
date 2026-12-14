@@ -309,7 +309,13 @@ def placement_result(found, requested, plan, groups):
         available[-1]['displayCount'] = max(0, number(state.get(count_key)) - preview_reservation)
         available[-1]['displayCapacity'] = number(state.get(capacity_key))
         available[-1]['baseBlockCount'] = number(state.get('initialBlockCount', 0))
-    return {'applicantID': requested, 'applicant_name': person_name(found['applicant']), 'studentNumber': found['studentNumber'],
+    applicant_doc = found['applicant']
+    return {'applicantID': requested, 'applicant_name': person_name(applicant_doc),
+            'firstName': text(applicant_doc.get('firstName', applicant_doc.get('first_name'))),
+            'middleName': text(applicant_doc.get('middleName', applicant_doc.get('middle_name'))),
+            'lastName': text(applicant_doc.get('lastName', applicant_doc.get('last_name'))),
+            'suffix': text(applicant_doc.get('suffix')),
+            'studentNumber': found['studentNumber'],
             'assigned_section': chosen['section'], 'assigned_year': chosen['year'], 'assigned_semester': chosen['semester'],
             'status': student['status'], 'isIrregular': is_irregular,
             'irregularSection': student.get('irregularSection', []), 'irregularYear': student.get('irregularYear', []),
@@ -356,7 +362,16 @@ def batch(store, payload, preview=False):
             results['notFound'].append({'applicantID': requested})
             continue
         number_ = found['studentNumber']
-        common = {'applicantID': requested, 'applicant_name': person_name(found['applicant']), 'studentNumber': number_}
+        applicant_doc = found['applicant']
+        common = {
+            'applicantID': requested,
+            'applicant_name': person_name(applicant_doc),
+            'firstName': text(applicant_doc.get('firstName', applicant_doc.get('first_name'))),
+            'middleName': text(applicant_doc.get('middleName', applicant_doc.get('middle_name'))),
+            'lastName': text(applicant_doc.get('lastName', applicant_doc.get('last_name'))),
+            'suffix': text(applicant_doc.get('suffix')),
+            'studentNumber': number_,
+        }
         if number_ in seen_numbers:
             results['blocked'].append({**common, 'reason': 'student_exists'})
             continue

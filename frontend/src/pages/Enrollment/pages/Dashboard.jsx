@@ -88,6 +88,9 @@ function Dashboard() {
         setShowEnrollmentPreview(false);
         setPreviewData(null);
         setModalOpen(true);
+        if (title === "To Be Enrolled") {
+            fetchStudents();
+        }
     };
 
     const openStudentNumberDialog = (student) => {
@@ -190,8 +193,9 @@ function Dashboard() {
             result = result.filter((item) => {
                 const applicantID = String(item.applicantID ?? "").toLowerCase();
                 const applicantName = String(item.applicant_name ?? "").toLowerCase();
+                const displayName = getStudentNameDisplay(item).toLowerCase();
                 const status = String(item.status ?? "").toLowerCase();
-                return applicantID.includes(q) || applicantName.includes(q) || status.includes(q);
+                return applicantID.includes(q) || applicantName.includes(q) || displayName.includes(q) || status.includes(q);
             });
         }
 
@@ -961,7 +965,7 @@ function Dashboard() {
                                                                                 value={p.assigned_section || ""}
                                                                                 onChange={(event) => handlePreviewSectionChange(p.applicantID, event.target.value)}
                                                                                 className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-800 outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20"
-                                                                                aria-label={`Assigned section for ${p.applicant_name}`}
+                                                                                aria-label={`Assigned section for ${getStudentNameDisplay(p) || p.applicant_name || "applicant"}`}
                                                                             >
                                                                                 {(p.available_sections ?? []).map((section) => (
                                                                                     <option key={`${section.year}-${section.section}-${section.semester}`} value={section.section}>
